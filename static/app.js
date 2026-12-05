@@ -90,6 +90,8 @@ function route() {
   if (tab === "new") return orderForm(null);
   if (tab === "edit") return orderForm(Number(arg));
   if (tab === "menu") return menuPage();
+  if (tab === "supplies") return suppliesPage();
+  if (tab === "settings") return settingsPage();
   if (tab === "money") return moneyPage();
   return ordersPage();
 }
@@ -276,25 +278,41 @@ async function orderForm(id) {
   };
 }
 
-// ---------- page 2: menu (styles and sauces) ----------
+// ---------- page 2: menu (styles and sauces), supplies, settings ----------
+const usesBox = s => `<label>Uses these supplies</label><div class="chips">${MENU.supplies.map(x =>
+    `<label class="chip"><input type="checkbox" class="m-sup" value="${x.id}" ${s.supply_ids.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("")}</div>`;
+const simpleRow = (kind, testLabel) => s => `<div class="card menu-row" data-id="${s.id}" data-kind="${kind}">
+    <input class="m-name" value="${esc(s.name)}">
+    <button class="m-save" style="padding:10px 12px">Save</button>
+    <label class="check" style="margin:4px 0"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>${testLabel}</label>
+    <button class="danger m-del" style="padding:8px 12px">Remove</button>
+    ${s.supply_ids ? `<div style="grid-column:span 2">${usesBox(s)}</div>` : ""}</div>`;
+// Save / Remove buttons on style, sauce and supply cards; reload redraws the page
+function bindRows(reload) {
+  app.querySelectorAll("[data-id]").forEach(card => {
+    const kind = card.dataset.kind, id = card.dataset.id;
+    $(".m-save", card).onclick = async () => {
+      const body = { name: $(".m-name", card).value, testing: $(".m-test", card).checked };
+      if (kind !== "supplies") body.supply_ids = [...card.querySelectorAll(".m-sup:checked")].map(x => Number(x.value));
+      if (kind === "styles") { body.group_size = $(".m-group", card).value; }
+      await api(`${kind}/${id}`, "PUT", body); toast("Saved"); reload();
+    };
+    $(".m-del", card).onclick = async () => {
+      if (!confirm(`Remove "${$(".m-name", card).value}"?`)) return;
+      await api(`${kind}/${id}`, "DELETE"); toast("Removed"); reload();
+    };
+  });
+}
+
 async function menuPage() {
   setTitle("Menu");
-  const [menu, fr] = await Promise.all([api("menu"), api("friends")]);
-  MENU = menu;
-  const uses = s => `<label>Uses these supplies</label><div class="chips">${MENU.supplies.map(x =>
-      `<label class="chip"><input type="checkbox" class="m-sup" value="${x.id}" ${s.supply_ids.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("")}</div>`;
+  MENU = await api("menu");
   const styleRow = s => `<div class="card" data-id="${s.id}" data-kind="styles">
       <label>Style name</label><input class="m-name" value="${esc(s.name)}">
       <label>Sold in sets of</label><input class="m-group" type="number" inputmode="numeric" min="1" value="${s.group_size}">
       <label class="check"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>Still testing</label>
-      ${uses(s)}
+      ${usesBox(s)}
       <div class="row" style="margin-top:10px"><button class="m-save">Save</button><button class="danger m-del">Remove</button></div></div>`;
-  const simpleRow = (kind, testLabel) => s => `<div class="card menu-row" data-id="${s.id}" data-kind="${kind}">
-      <input class="m-name" value="${esc(s.name)}">
-      <button class="m-save" style="padding:10px 12px">Save</button>
-      <label class="check" style="margin:4px 0"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>${testLabel}</label>
-      <button class="danger m-del" style="padding:8px 12px">Remove</button>
-      ${s.supply_ids ? `<div style="grid-column:span 2">${uses(s)}</div>` : ""}</div>`;
   app.innerHTML = `
     <h2>Wing styles</h2>${MENU.styles.map(styleRow).join("")}
     <div class="card"><b>Add a style</b>
@@ -306,13 +324,41 @@ async function menuPage() {
     <div class="card"><b>Add a sauce</b><label>Name</label><input id="nz-name" placeholder="e.g. Honey Hot">
       <label class="check"><input id="nz-test" type="checkbox">Still testing</label>
       <button class="wide" id="nz-add">Add sauce</button></div>
-    <h2>Supplies</h2>
-    <p class="small muted" style="margin:0 4px 8px">What you buy to make wings. Pick these when you add a cost on the Money page.</p>
+    <p class="small muted" style="margin:4px">Removing hides it from new orders. Past orders keep their names. Add supplies on the Supplies page.</p>`;
+  bindRows(menuPage);
+  $("#ns-add").onclick = async () => {
+    await api("styles", "POST", { name: $("#ns-name").value, group_size: $("#ns-group").value, testing: $("#ns-test").checked });
+    toast("Style added"); menuPage();
+  };
+  $("#nz-add").onclick = async () => {
+    await api("sauces", "POST", { name: $("#nz-name").value, testing: $("#nz-test").checked });
+    toast("Sauce added"); menuPage();
+  };
+}
+
+async function suppliesPage() {
+  setTitle("Supplies");
+  MENU = await api("menu");
+  app.innerHTML = `
+    <p class="small muted" style="margin:4px 4px 10px">What you buy to make wings. Pick these when you add a cost on the Money page,
+      and tick which ones each style and sauce uses on the Menu page.</p>
     ${MENU.supplies.map(simpleRow("supplies", "Only for testing styles")).join("")}
     <div class="card"><b>Add a supply</b><label>Name</label><input id="nu-name" placeholder="e.g. Oil, Containers, Hot honey">
       <label class="check"><input id="nu-test" type="checkbox">Only for testing styles</label>
       <button class="wide" id="nu-add">Add supply</button></div>
-    <p class="small muted" style="margin:4px">Removing hides it from new orders. Past orders keep their names.</p>
+    <p class="small muted" style="margin:4px">Removing a supply hides it. Past costs keep their names.</p>`;
+  bindRows(suppliesPage);
+  $("#nu-add").onclick = async () => {
+    await api("supplies", "POST", { name: $("#nu-name").value, testing: $("#nu-test").checked });
+    toast("Supply added"); suppliesPage();
+  };
+}
+
+async function settingsPage() {
+  setTitle("Settings");
+  const [menu, fr] = await Promise.all([api("menu"), api("friends")]);
+  MENU = menu;
+  app.innerHTML = `
     <h2>Days you're open</h2>
     <div class="card">
       <div class="chips" id="days">${DAY_NAMES.map((n, i) => `<label class="chip"><input type="checkbox" value="${i}" ${MENU.schedule.open_days.includes(i) ? "checked" : ""}>${n}</label>`).join("")}</div>
@@ -334,32 +380,6 @@ async function menuPage() {
       <label>New password</label><input id="pw-new" type="password" autocomplete="new-password">
       <button class="wide" id="pw-go">Change password</button>
       <button class="plain wide" id="logout">Log out of this phone</button></div>`;
-
-  app.querySelectorAll("[data-id]").forEach(card => {
-    const kind = card.dataset.kind, id = card.dataset.id;
-    $(".m-save", card).onclick = async () => {
-      const body = { name: $(".m-name", card).value, testing: $(".m-test", card).checked };
-      if (kind !== "supplies") body.supply_ids = [...card.querySelectorAll(".m-sup:checked")].map(x => Number(x.value));
-      if (kind === "styles") { body.group_size = $(".m-group", card).value; }
-      await api(`${kind}/${id}`, "PUT", body); toast("Saved"); menuPage();
-    };
-    $(".m-del", card).onclick = async () => {
-      if (!confirm(`Remove "${$(".m-name", card).value}" from the menu?`)) return;
-      await api(`${kind}/${id}`, "DELETE"); toast("Removed"); menuPage();
-    };
-  });
-  $("#ns-add").onclick = async () => {
-    await api("styles", "POST", { name: $("#ns-name").value, group_size: $("#ns-group").value, testing: $("#ns-test").checked });
-    toast("Style added"); menuPage();
-  };
-  $("#nu-add").onclick = async () => {
-    await api("supplies", "POST", { name: $("#nu-name").value, testing: $("#nu-test").checked });
-    toast("Supply added"); menuPage();
-  };
-  $("#nz-add").onclick = async () => {
-    await api("sauces", "POST", { name: $("#nz-name").value, testing: $("#nz-test").checked });
-    toast("Sauce added"); menuPage();
-  };
   $("#days-save").onclick = async () => {
     const open_days = [...app.querySelectorAll("#days input:checked")].map(x => Number(x.value));
     if (!open_days.length && !confirm("No days checked means friends can't order at all. Save anyway?")) return;

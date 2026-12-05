@@ -7,18 +7,19 @@ No separate database to set up.
 1. **Orders**: who it's for, style, quantity (steps of the style's group size), sauce, deliver-by day,
    payment received and amount, notes. Several style/sauce lines per order. "To do" shows orders
    not yet delivered or not yet paid. Quick buttons for "Got paid" and "Delivered".
-2. **Menu**: add, rename, remove wing styles, sauces and supplies; mark them "still testing"; set
+2. **Menu**: add, rename, remove wing styles and sauces; mark them "still testing"; set
    how many wings are in a set; pick which supplies each style and sauce uses. Changes show up on the order form right away.
 3. **Money**: enter costs (pick a supply, and roughly how many orders it will cover) and see received,
    costs, profit or loss, average paid per set / wing / order, and an estimated supply cost and
    profit per order (each order costed from only its own style's and sauce's supplies), by week / month / year / all time. Customers pay what they want, so there are
    no fixed prices.
-
+   **Supplies** (own tab): add, rename, remove what you buy to make wings.
+   **Settings** (own tab): days you're open, friends' order page, change password, log out.
 4. **Friends' order page** (separate, can be public): friends pick style, sauce, how many and a day,
    with their name and email. Each request shows on Orders as **New request**; tap Confirm or Decline,
    and the site offers to open an email to them. Turn it on/off, add a code word, show testing items,
-   or set a note on the Menu page under "Friends' order page".
-5. **Days you're open** (Menu page): tick the weekdays you deliver. Friends can only pick those
+   or set a note on the Settings page under "Friends' order page".
+5. **Days you're open** (Settings page): tick the weekdays you deliver. Friends can only pick those
    days (next 20 open days); your own order form warns if you pick a day off.
 
 The first visit asks you to create the password. Logins last 30 days per phone.
