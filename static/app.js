@@ -104,7 +104,7 @@ async function ordersPage() {
 function orderCard(o) {
   const late = !o.delivered && o.deliver_by && o.deliver_by < today();
   const pay = o.paid ? `<span class="badge b-paid">Paid ${money(o.amount_paid)}</span>`
-    : `<span class="badge b-unpaid">Not paid${o.suggested_price != null ? " · " + money(o.suggested_price) : ""}</span>`;
+    : `<span class="badge b-unpaid">Not paid</span>`;
   return `<div class="card order">
     <div class="order-top"><b>${esc(o.customer)}</b>
       <span class="small ${late ? "neg" : "muted"}">${o.delivered ? "Delivered" : (late ? "Late: " : "By ") + niceDay(o.deliver_by)}</span></div>
@@ -122,8 +122,7 @@ async function saveOrder(o) {
 }
 window.quickPaid = async id => {
   const o = ORDERS.find(x => x.id === id);
-  const guess = o.suggested_price != null ? o.suggested_price.toFixed(2) : "";
-  const amt = prompt(`How much did ${o.customer} pay?`, guess);
+  const amt = prompt(`How much did ${o.customer} pay?`, "");
   if (amt === null || amt.trim() === "") return;
   await saveOrder({ ...o, paid: true, amount_paid: Number(amt) });
   toast("Marked paid"); ordersPage();
@@ -147,7 +146,7 @@ function itemRow(it, idx) {
   return `<div class="item" data-i="${idx}">
     ${idx > 0 ? `<button type="button" class="x" data-rm="${idx}" title="Remove">✕</button>` : ""}
     <label>Style</label><select class="i-style">${optionList(MENU.styles, it.style)}</select>
-    <label>How many <span class="muted">(groups of ${step})</span></label>
+    <label>How many <span class="muted">(sets of ${step})</span></label>
     <div class="stepper"><button type="button" class="plain" data-d="-1">−</button>
       <input class="i-qty" type="number" inputmode="numeric" min="0" step="${step}" value="${it.quantity}">
       <button type="button" class="plain" data-d="1">+</button></div>
@@ -174,7 +173,6 @@ async function orderForm(id) {
     <label>Deliver by</label>
     <div class="seg" id="quickday"><button type="button" data-o="0">Today</button><button type="button" data-o="1">Tomorrow</button><button type="button" data-o="2">${niceDay(today(2))}</button></div>
     <input id="deliver_by" type="date" value="${esc(o.deliver_by)}">
-    <div class="small muted" id="suggest"></div>
     <label class="check"><input id="paid" type="checkbox" ${o.paid ? "checked" : ""}>Payment received</label>
     <div id="amtwrap" ${o.paid ? "" : "hidden"}><label>Amount received</label><input id="amount_paid" type="number" inputmode="decimal" step="0.01" min="0" value="${o.paid ? o.amount_paid : ""}"></div>
     ${id ? `<label class="check"><input id="delivered" type="checkbox" ${o.delivered ? "checked" : ""}>Delivered</label>` : ""}
@@ -186,18 +184,7 @@ async function orderForm(id) {
   const itemsEl = $("#items");
   const readItems = () => [...itemsEl.querySelectorAll(".item")].map(el => ({
     style: $(".i-style", el).value, quantity: Number($(".i-qty", el).value) || 0, sauce: $(".i-sauce", el).value }));
-  const redraw = items => { itemsEl.innerHTML = items.map(itemRow).join(""); suggest(); };
-  const suggest = () => {
-    let total = 0, ok = true;
-    for (const it of readItems()) {
-      const s = styleByName(it.style);
-      if (!s || s.price_per_group == null) { ok = false; break; }
-      total += it.quantity / s.group_size * s.price_per_group;
-    }
-    $("#suggest").textContent = ok ? "Price from your menu: " + money(total) : "";
-    suggest.total = ok ? total : null;
-  };
-  suggest();
+  const redraw = items => { itemsEl.innerHTML = items.map(itemRow).join(""); };
   itemsEl.addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
     const items = readItems();
@@ -205,7 +192,7 @@ async function orderForm(id) {
     if (b.dataset.d) {
       const el = b.closest(".item"), inp = $(".i-qty", el), step = Number(inp.step) || 5;
       const v = Math.max(0, Math.round(((Number(inp.value) || 0) + step * Number(b.dataset.d)) / step) * step);
-      inp.value = v; suggest();
+      inp.value = v;
     }
   });
   itemsEl.addEventListener("change", e => {
@@ -213,9 +200,8 @@ async function orderForm(id) {
       const items = readItems(), i = Number(e.target.closest(".item").dataset.i), s = styleByName(items[i].style);
       if (s && items[i].quantity % s.group_size !== 0) items[i].quantity = Math.max(s.group_size, Math.round(items[i].quantity / s.group_size) * s.group_size);
       redraw(items);
-    } else suggest();
+    }
   });
-  itemsEl.addEventListener("input", suggest);
   $("#add").onclick = () => {
     const items = readItems(), last = items[items.length - 1] || {};
     const s = styleByName(last.style) || MENU.styles[0];
@@ -225,7 +211,7 @@ async function orderForm(id) {
   $("#quickday").onclick = e => { const b = e.target.closest("button"); if (b) $("#deliver_by").value = today(Number(b.dataset.o)); };
   $("#paid").onchange = () => {
     $("#amtwrap").hidden = !$("#paid").checked;
-    if ($("#paid").checked && !$("#amount_paid").value && suggest.total != null) $("#amount_paid").value = suggest.total.toFixed(2);
+    if ($("#paid").checked) $("#amount_paid").focus();
   };
   if (id) $("#del").onclick = async () => {
     if (!confirm("Delete this order for good?")) return;
@@ -236,7 +222,7 @@ async function orderForm(id) {
     const items = readItems().filter(i => i.quantity > 0);
     if (!items.length) return toast("Add at least one item with a quantity.");
     const bad = items.find(i => { const s = styleByName(i.style); return s && i.quantity % s.group_size !== 0; });
-    if (bad && !confirm(`${bad.quantity} ${bad.style} isn't a group of ${styleByName(bad.style).group_size}. Save anyway?`)) return;
+    if (bad && !confirm(`${bad.quantity} ${bad.style} isn't a full set of ${styleByName(bad.style).group_size}. Save anyway?`)) return;
     const body = { customer: $("#customer").value, phone: $("#phone").value, items, deliver_by: $("#deliver_by").value,
       paid: $("#paid").checked, amount_paid: $("#paid").checked ? Number($("#amount_paid").value) || 0 : 0,
       delivered: id ? $("#delivered").checked : false, notes: $("#notes").value };
@@ -251,8 +237,7 @@ async function menuPage() {
   MENU = await api("menu");
   const styleRow = s => `<div class="card" data-id="${s.id}" data-kind="styles">
       <label>Style name</label><input class="m-name" value="${esc(s.name)}">
-      <div class="row"><div><label>Sold in groups of</label><input class="m-group" type="number" inputmode="numeric" min="1" value="${s.group_size}"></div>
-        <div><label>Price per group ($)</label><input class="m-price" type="number" inputmode="decimal" step="0.01" min="0" placeholder="not set" value="${s.price_per_group ?? ""}"></div></div>
+      <label>Sold in sets of</label><input class="m-group" type="number" inputmode="numeric" min="1" value="${s.group_size}">
       <label class="check"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>Still testing</label>
       <div class="row"><button class="m-save">Save</button><button class="danger m-del">Remove</button></div></div>`;
   const sauceRow = s => `<div class="card menu-row" data-id="${s.id}" data-kind="sauces">
@@ -264,8 +249,7 @@ async function menuPage() {
     <h2>Wing styles</h2>${MENU.styles.map(styleRow).join("")}
     <div class="card"><b>Add a style</b>
       <label>Name</label><input id="ns-name" placeholder="e.g. Boneless">
-      <div class="row"><div><label>Groups of</label><input id="ns-group" type="number" inputmode="numeric" value="10"></div>
-      <div><label>Price per group ($)</label><input id="ns-price" type="number" inputmode="decimal" step="0.01" placeholder="not set"></div></div>
+      <label>Sold in sets of</label><input id="ns-group" type="number" inputmode="numeric" value="10">
       <label class="check"><input id="ns-test" type="checkbox" checked>Still testing</label>
       <button class="wide" id="ns-add">Add style</button></div>
     <h2>Sauces</h2>${MENU.sauces.map(sauceRow).join("")}
@@ -284,7 +268,7 @@ async function menuPage() {
     const kind = card.dataset.kind, id = card.dataset.id;
     $(".m-save", card).onclick = async () => {
       const body = { name: $(".m-name", card).value, testing: $(".m-test", card).checked };
-      if (kind === "styles") { body.group_size = $(".m-group", card).value; body.price_per_group = $(".m-price", card).value; }
+      if (kind === "styles") { body.group_size = $(".m-group", card).value; }
       await api(`${kind}/${id}`, "PUT", body); toast("Saved"); menuPage();
     };
     $(".m-del", card).onclick = async () => {
@@ -293,7 +277,7 @@ async function menuPage() {
     };
   });
   $("#ns-add").onclick = async () => {
-    await api("styles", "POST", { name: $("#ns-name").value, group_size: $("#ns-group").value, price_per_group: $("#ns-price").value, testing: $("#ns-test").checked });
+    await api("styles", "POST", { name: $("#ns-name").value, group_size: $("#ns-group").value, testing: $("#ns-test").checked });
     toast("Style added"); menuPage();
   };
   $("#nz-add").onclick = async () => {
@@ -330,10 +314,13 @@ async function moneyPage() {
         <div class="small muted">Payments received minus costs</div></div>
       <div class="tile"><div class="muted small">Received</div><div class="v">${money(sum.received)}</div></div>
       <div class="tile"><div class="muted small">Costs</div><div class="v">${money(sum.costs)}</div></div>
+      <div class="tile big"><div class="muted small">Avg paid per set</div><div class="v">${sum.avg_per_set != null ? money(sum.avg_per_set) : "–"}</div>
+        <div class="small muted">Set = 5 bone in or 10 boneless</div></div>
+      <div class="tile"><div class="muted small">Avg paid per wing</div><div class="v">${sum.avg_per_wing != null ? money(sum.avg_per_wing) : "–"}</div>
+        <div class="small muted">Cost per wing ${sum.cost_per_wing != null ? money(sum.cost_per_wing) : "–"}</div></div>
+      <div class="tile"><div class="muted small">Avg paid per order</div><div class="v">${sum.avg_per_order != null ? money(sum.avg_per_order) : "–"}</div></div>
       <div class="tile"><div class="muted small">Wings sold</div><div class="v">${sum.wings}</div><div class="small muted">${sum.orders} orders</div></div>
-      <div class="tile"><div class="muted small">Cost per wing</div><div class="v">${sum.cost_per_wing != null ? money(sum.cost_per_wing) : "–"}</div></div>
-      <div class="tile big"><div class="muted small">Still owed (unpaid orders)</div><div class="v">${money(sum.owed)}</div>
-        ${sum.owed_unpriced ? `<div class="small muted">Plus ${sum.owed_unpriced} unpaid order(s) with no menu price set yet</div>` : ""}</div>
+      <div class="tile"><div class="muted small">Not paid yet</div><div class="v">${sum.unpaid}</div><div class="small muted">orders</div></div>
     </div>
     <h2>Add a cost</h2>
     <form class="card" id="cf">

@@ -137,20 +137,8 @@ def clean_items(items):
     return out
 
 
-def price_lookup():
-    return {r["name"]: (r["group_size"], r["price_per_group"])
-            for r in db().execute("SELECT name, group_size, price_per_group FROM styles")}
-
-
-def order_price(items, prices):
-    """Suggested price from the menu prices. None if any style has no price yet."""
-    total = 0.0
-    for it in items:
-        gs, p = prices.get(it["style"], (None, None))
-        if not gs or p is None:
-            return None
-        total += it["quantity"] / gs * p
-    return round(total, 2)
+def group_sizes():
+    return {r["name"]: r["group_size"] for r in db().execute("SELECT name, group_size FROM styles")}
 
 
 def login_session():
@@ -342,13 +330,7 @@ def list_orders():
         sql += " WHERE delivered=0 OR paid=0"
     sql += (" ORDER BY delivered, CASE WHEN deliver_by IS NULL OR deliver_by='' THEN 1 ELSE 0 END,"
             " deliver_by, id DESC")
-    prices = price_lookup()
-    out = []
-    for r in db().execute(sql):
-        o = order_out(r)
-        o["suggested_price"] = order_price(o["items"], prices)
-        out.append(o)
-    return jsonify(out)
+    return jsonify([order_out(r) for r in db().execute(sql)])
 
 
 def order_vals():
@@ -422,9 +404,11 @@ def delete_cost(cid):
 def summary():
     start = request.args.get("from", "")
     end = request.args.get("to", "9999-12-31")
-    prices = price_lookup()
-    received = owed = 0.0
-    owed_unpriced = wings = n_orders = 0
+    groups = group_sizes()
+    received = 0.0
+    wings = n_orders = 0
+    paid_orders = paid_wings = unpaid = 0
+    paid_sets = 0.0
     by_style, by_sauce = {}, {}
     for r in db().execute("SELECT * FROM orders"):
         o = order_out(r)
@@ -433,14 +417,15 @@ def summary():
         if not (start <= day <= end):
             continue
         n_orders += 1
+        qty = sum(it["quantity"] for it in o["items"])
         if o["paid"]:
             received += o["amount_paid"]
+            paid_orders += 1
+            paid_wings += qty
+            # a "set" is one group of that style (5 bone in, 10 boneless)
+            paid_sets += sum(it["quantity"] / (groups.get(it["style"]) or 5) for it in o["items"])
         else:
-            p = order_price(o["items"], prices)
-            if p is None:
-                owed_unpriced += 1
-            else:
-                owed += p
+            unpaid += 1
         for it in o["items"]:
             wings += it["quantity"]
             by_style[it["style"]] = by_style.get(it["style"], 0) + it["quantity"]
@@ -448,11 +433,16 @@ def summary():
                 by_sauce[it["sauce"]] = by_sauce.get(it["sauce"], 0) + it["quantity"]
     spent = db().execute("SELECT COALESCE(SUM(amount),0) FROM costs WHERE day >= ? AND day <= ?",
                          (start, end)).fetchone()[0]
+
+    def avg(total, n):
+        return round(total / n, 2) if n else None
+
     return jsonify({
         "orders": n_orders, "wings": wings, "received": round(received, 2),
-        "costs": round(spent, 2), "profit": round(received - spent, 2),
-        "owed": round(owed, 2), "owed_unpriced": owed_unpriced,
-        "cost_per_wing": round(spent / wings, 2) if wings else None,
+        "costs": round(spent, 2), "profit": round(received - spent, 2), "unpaid": unpaid,
+        "cost_per_wing": avg(spent, wings),
+        "avg_per_order": avg(received, paid_orders), "avg_per_wing": avg(received, paid_wings),
+        "avg_per_set": avg(received, paid_sets),
         "by_style": by_style, "by_sauce": by_sauce})
 
 
