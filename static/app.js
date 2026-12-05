@@ -240,10 +240,10 @@ async function menuPage() {
       <label>Sold in sets of</label><input class="m-group" type="number" inputmode="numeric" min="1" value="${s.group_size}">
       <label class="check"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>Still testing</label>
       <div class="row"><button class="m-save">Save</button><button class="danger m-del">Remove</button></div></div>`;
-  const sauceRow = s => `<div class="card menu-row" data-id="${s.id}" data-kind="sauces">
+  const simpleRow = (kind, testLabel) => s => `<div class="card menu-row" data-id="${s.id}" data-kind="${kind}">
       <input class="m-name" value="${esc(s.name)}">
       <button class="m-save" style="padding:10px 12px">Save</button>
-      <label class="check" style="margin:4px 0"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>Still testing</label>
+      <label class="check" style="margin:4px 0"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>${testLabel}</label>
       <button class="danger m-del" style="padding:8px 12px">Remove</button></div>`;
   app.innerHTML = `
     <h2>Wing styles</h2>${MENU.styles.map(styleRow).join("")}
@@ -252,10 +252,16 @@ async function menuPage() {
       <label>Sold in sets of</label><input id="ns-group" type="number" inputmode="numeric" value="10">
       <label class="check"><input id="ns-test" type="checkbox" checked>Still testing</label>
       <button class="wide" id="ns-add">Add style</button></div>
-    <h2>Sauces</h2>${MENU.sauces.map(sauceRow).join("")}
+    <h2>Sauces</h2>${MENU.sauces.map(simpleRow("sauces", "Still testing")).join("")}
     <div class="card"><b>Add a sauce</b><label>Name</label><input id="nz-name" placeholder="e.g. Honey Hot">
       <label class="check"><input id="nz-test" type="checkbox">Still testing</label>
       <button class="wide" id="nz-add">Add sauce</button></div>
+    <h2>Supplies</h2>
+    <p class="small muted" style="margin:0 4px 8px">What you buy to make wings. Pick these when you add a cost on the Money page.</p>
+    ${MENU.supplies.map(simpleRow("supplies", "Only for testing styles")).join("")}
+    <div class="card"><b>Add a supply</b><label>Name</label><input id="nu-name" placeholder="e.g. Oil, Containers, Hot honey">
+      <label class="check"><input id="nu-test" type="checkbox">Only for testing styles</label>
+      <button class="wide" id="nu-add">Add supply</button></div>
     <p class="small muted" style="margin:4px">Removing hides it from new orders. Past orders keep their names.</p>
     <h2>Account</h2>
     <div class="card"><b>Change password</b>
@@ -279,6 +285,10 @@ async function menuPage() {
   $("#ns-add").onclick = async () => {
     await api("styles", "POST", { name: $("#ns-name").value, group_size: $("#ns-group").value, testing: $("#ns-test").checked });
     toast("Style added"); menuPage();
+  };
+  $("#nu-add").onclick = async () => {
+    await api("supplies", "POST", { name: $("#nu-name").value, testing: $("#nu-test").checked });
+    toast("Supply added"); menuPage();
   };
   $("#nz-add").onclick = async () => {
     await api("sauces", "POST", { name: $("#nz-name").value, testing: $("#nz-test").checked });
@@ -304,7 +314,9 @@ async function moneyPage() {
   setTitle("Money");
   const [s] = periodRange(moneyPeriod);
   const q = s ? "?from=" + isoOf(s) : "";
-  const [sum, costs] = await Promise.all([api("summary" + q), api("costs")]);
+  const [sum, costs, est, menu] = await Promise.all([api("summary" + q), api("costs"), api("estimate"), api("menu")]);
+  MENU = menu;
+  const estProfit = sum.avg_per_order != null ? sum.avg_per_order - est.regular : null;
   const shown = costs.filter(c => !s || c.day >= isoOf(s));
   const list = obj => Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="list-row"><span>${esc(k)}</span><b>${v}</b></div>`).join("") || `<div class="muted small">None yet</div>`;
   app.innerHTML = `
@@ -322,16 +334,34 @@ async function moneyPage() {
       <div class="tile"><div class="muted small">Wings sold</div><div class="v">${sum.wings}</div><div class="small muted">${sum.orders} orders</div></div>
       <div class="tile"><div class="muted small">Not paid yet</div><div class="v">${sum.unpaid}</div><div class="small muted">orders</div></div>
     </div>
+    <h2>Cost per order estimate</h2>
+    <div class="card">
+      <div class="tiles" style="margin-bottom:8px">
+        <div class="tile"><div class="muted small">Supplies per order</div><div class="v">${money(est.regular)}</div>
+          <div class="small muted">With testing supplies ${money(est.with_testing)}</div></div>
+        <div class="tile"><div class="muted small">Est. profit per order</div><div class="v ${estProfit == null ? "" : estProfit >= 0 ? "pos" : "neg"}">${estProfit != null ? money(estProfit) : "–"}</div>
+          <div class="small muted">Avg paid minus supplies</div></div>
+      </div>
+      ${est.supplies.map(x => `<div class="list-row"><span>${esc(x.name)}${x.testing ? '<span class="badge b-test">testing</span>' : ""}
+          ${x.per_order != null ? `<br><span class="small muted">${money(x.amount)} covers ~${x.covers} orders</span>` : ""}</span>
+        <b>${x.per_order != null ? money(x.per_order) : '<span class="small muted">no estimate yet</span>'}</b></div>`).join("")}
+      <div class="small muted" style="margin-top:8px">Uses the newest purchase of each supply that has an "orders it covers" number.
+        ${est.missing.length ? "Still missing: " + est.missing.map(esc).join(", ") + "." : ""}</div>
+    </div>
     <h2>Add a cost</h2>
     <form class="card" id="cf">
       <div class="row"><div><label>Date</label><input id="c-day" type="date" value="${today()}"></div>
         <div><label>Amount ($)</label><input id="c-amt" type="number" inputmode="decimal" step="0.01" min="0" required></div></div>
-      <label>What was it?</label><input id="c-item" list="c-items" placeholder="e.g. Wings 10 lb, Frank's, oil, containers" required>
-      <datalist id="c-items">${[...new Set(costs.map(c => c.item))].map(i => `<option value="${esc(i)}">`).join("")}</datalist>
+      <label>What was it?</label>
+      <select id="c-sel">${MENU.supplies.map(x => `<option value="${esc(x.name)}">${esc(x.name)}${x.testing ? " (testing)" : ""}</option>`).join("")}<option value="">Other…</option></select>
+      <input id="c-item" placeholder="What was it?" hidden style="margin-top:8px">
+      <label>About how many orders will this cover? <span class="muted">(optional)</span></label>
+      <input id="c-cov" type="number" inputmode="decimal" min="0" step="any" placeholder="e.g. 6">
       <label>Notes <span class="muted">(optional)</span></label><input id="c-notes" placeholder="store, size…">
       <button class="wide">Add cost</button></form>
     <h2>Costs ${moneyPeriod === "all" ? "" : "in this period"}</h2>
-    <div class="card">${shown.length ? shown.map(c => `<div class="list-row"><span>${esc(c.item)}<br><span class="small muted">${niceDay(c.day)}${c.notes ? " · " + esc(c.notes) : ""}</span></span>
+    <div class="card">${shown.length ? shown.map(c => `<div class="list-row"><span>${esc(c.item)}<br><span class="small muted">${niceDay(c.day)}${c.notes ? " · " + esc(c.notes) : ""}</span>
+      <br><a href="#" class="small" data-cov="${c.id}" data-cur="${c.covers ?? ""}">${c.covers ? `covers ~${c.covers} orders · ${money(c.amount / c.covers)} each` : "set orders it covers"}</a></span>
       <span style="text-align:right"><b>${money(c.amount)}</b><br><a href="#" class="small neg" data-del="${c.id}">delete</a></span></div>`).join("") : `<div class="muted small">No costs entered yet.</div>`}</div>
     <h2>Wings by style</h2><div class="card">${list(sum.by_style)}</div>
     <h2>Wings by sauce</h2><div class="card">${list(sum.by_sauce)}</div>
@@ -341,9 +371,19 @@ async function moneyPage() {
     e.preventDefault(); if (!confirm("Delete this cost?")) return;
     await api("costs/" + a.dataset.del, "DELETE"); moneyPage();
   }));
+  app.querySelectorAll("[data-cov]").forEach(a => (a.onclick = async e => {
+    e.preventDefault();
+    const v = prompt("About how many orders will this purchase cover?", a.dataset.cur);
+    if (v === null) return;
+    await api("costs/" + a.dataset.cov, "PUT", { covers: v }); moneyPage();
+  }));
+  $("#c-sel").onchange = () => { $("#c-item").hidden = $("#c-sel").value !== ""; if (!$("#c-item").hidden && document.activeElement === $("#c-sel")) $("#c-item").focus(); };
+  $("#c-sel").onchange();
   $("#cf").onsubmit = async e => {
     e.preventDefault();
-    await api("costs", "POST", { day: $("#c-day").value, amount: $("#c-amt").value, item: $("#c-item").value, notes: $("#c-notes").value });
+    const item = $("#c-sel").value || $("#c-item").value;
+    if (!item.trim()) return toast("What did you buy?");
+    await api("costs", "POST", { day: $("#c-day").value, amount: $("#c-amt").value, item, covers: $("#c-cov").value, notes: $("#c-notes").value });
     toast("Cost added"); moneyPage();
   };
 }

@@ -43,10 +43,16 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE TABLE IF NOT EXISTS costs (
   id INTEGER PRIMARY KEY, day TEXT NOT NULL, item TEXT NOT NULL,
   amount REAL NOT NULL, notes TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS supplies (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, testing INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
 """
 
 DEFAULT_STYLES = [("Bone in", 5, 0), ("Breaded", 10, 1), ("Unbreaded", 10, 1), ("50/50", 10, 1)]
 DEFAULT_SAUCES = ["Buffalo Mild", "Buffalo Med", "Buffalo OUCH!", "BBQ", "Garlic Parm"]
+# (name, only needed for testing styles)
+DEFAULT_SUPPLIES = [("Wings", 0), ("Frank's Red Hot", 0), ("BBQ sauce", 0), ("Butter (stick)", 0),
+                    ("Garlic clove", 0), ("Parm", 0), ("Breading", 1), ("Eggs", 1), ("Chicken breast", 1)]
 
 
 # ---------- database ----------
@@ -80,6 +86,12 @@ def init_db():
     if conn.execute("SELECT COUNT(*) FROM sauces").fetchone()[0] == 0:
         for i, n in enumerate(DEFAULT_SAUCES):
             conn.execute("INSERT INTO sauces(name, sort) VALUES(?,?)", (n, i))
+    if conn.execute("SELECT COUNT(*) FROM supplies").fetchone()[0] == 0:
+        for i, (n, t) in enumerate(DEFAULT_SUPPLIES):
+            conn.execute("INSERT INTO supplies(name, testing, sort) VALUES(?,?,?)", (n, t, i))
+    # Older databases: add "how many orders this purchase covers" to costs
+    if "covers" not in [r[1] for r in conn.execute("PRAGMA table_info(costs)")]:
+        conn.execute("ALTER TABLE costs ADD COLUMN covers REAL")
     # The cookie signing key is made once and kept in the database, so logins survive restarts.
     if not conn.execute("SELECT 1 FROM settings WHERE key='secret_key'").fetchone():
         conn.execute("INSERT INTO settings VALUES('secret_key', ?)", (secrets.token_hex(32),))
@@ -256,7 +268,8 @@ def get_menu():
     c = db()
     return jsonify({
         "styles": [dict(r) for r in c.execute("SELECT * FROM styles WHERE active=1 ORDER BY sort, id")],
-        "sauces": [dict(r) for r in c.execute("SELECT * FROM sauces WHERE active=1 ORDER BY sort, id")]})
+        "sauces": [dict(r) for r in c.execute("SELECT * FROM sauces WHERE active=1 ORDER BY sort, id")],
+        "supplies": [dict(r) for r in c.execute("SELECT * FROM supplies WHERE active=1 ORDER BY sort, id")]})
 
 
 def style_vals(b):
@@ -264,7 +277,7 @@ def style_vals(b):
     return (max(1, int(num(b.get("group_size"), 5))), None if price in (None, "") else num(price))
 
 
-@app.post("/api/<any('styles','sauces'):kind>")
+@app.post("/api/<any('styles','sauces','supplies'):kind>")
 def add_menu_item(kind):
     b = body()
     name = str(b.get("name", "")).strip()
@@ -277,12 +290,12 @@ def add_menu_item(kind):
         c.execute("INSERT INTO styles(name, group_size, price_per_group, testing, sort) VALUES(?,?,?,?,?)",
                   (name, *style_vals(b), testing, sort))
     else:
-        c.execute("INSERT INTO sauces(name, testing, sort) VALUES(?,?,?)", (name, testing, sort))
+        c.execute(f"INSERT INTO {kind}(name, testing, sort) VALUES(?,?,?)", (name, testing, sort))
     c.commit()
     return get_menu()
 
 
-@app.put("/api/<any('styles','sauces'):kind>/<int:item_id>")
+@app.put("/api/<any('styles','sauces','supplies'):kind>/<int:item_id>")
 def edit_menu_item(kind, item_id):
     b = body()
     name = str(b.get("name", "")).strip()
@@ -297,9 +310,12 @@ def edit_menu_item(kind, item_id):
         c.execute("UPDATE styles SET name=?, group_size=?, price_per_group=?, testing=? WHERE id=?",
                   (name, *style_vals(b), testing, item_id))
     else:
-        c.execute("UPDATE sauces SET name=?, testing=? WHERE id=?", (name, testing, item_id))
+        c.execute(f"UPDATE {kind} SET name=?, testing=? WHERE id=?", (name, testing, item_id))
+    if kind == "supplies" and old["name"] != name:
+        # keep past purchases linked to the renamed supply
+        c.execute("UPDATE costs SET item=? WHERE item=?", (name, old["name"]))
     # A rename also updates orders not yet delivered
-    if old["name"] != name:
+    elif old["name"] != name:
         key = "style" if kind == "styles" else "sauce"
         for o in c.execute("SELECT id, items FROM orders WHERE delivered=0").fetchall():
             items = json.loads(o["items"])
@@ -313,7 +329,7 @@ def edit_menu_item(kind, item_id):
     return get_menu()
 
 
-@app.delete("/api/<any('styles','sauces'):kind>/<int:item_id>")
+@app.delete("/api/<any('styles','sauces','supplies'):kind>/<int:item_id>")
 def remove_menu_item(kind, item_id):
     # Hidden rather than deleted, so past orders keep their names
     db().execute(f"UPDATE {kind} SET active=0 WHERE id=?", (item_id,))
@@ -386,11 +402,43 @@ def add_cost():
     item = str(b.get("item", "")).strip()
     if not item:
         return err("What did you buy?")
-    db().execute("INSERT INTO costs(day, item, amount, notes) VALUES(?,?,?,?)",
+    covers = num(b.get("covers"), 0) or None
+    db().execute("INSERT INTO costs(day, item, amount, notes, covers) VALUES(?,?,?,?,?)",
                  (str(b.get("day") or date.today().isoformat()), item, num(b.get("amount")),
-                  str(b.get("notes", "")).strip()))
+                  str(b.get("notes", "")).strip(), covers))
     db().commit()
     return jsonify({"ok": True})
+
+
+@app.put("/api/costs/<int:cid>")
+def set_cost_covers(cid):
+    covers = num(body().get("covers"), 0) or None
+    db().execute("UPDATE costs SET covers=? WHERE id=?", (covers, cid))
+    db().commit()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/estimate")
+def estimate():
+    """Estimated supply cost per order, from the latest purchase of each supply
+    that has an 'orders it covers' number."""
+    c = db()
+    rows, regular, testing = [], 0.0, 0.0
+    for s in c.execute("SELECT * FROM supplies WHERE active=1 ORDER BY sort, id").fetchall():
+        last = c.execute("SELECT day, amount, covers FROM costs WHERE item=? AND covers > 0"
+                         " ORDER BY day DESC, id DESC LIMIT 1", (s["name"],)).fetchone()
+        per = round(last["amount"] / last["covers"], 2) if last else None
+        if per is not None:
+            if s["testing"]:
+                testing += per
+            else:
+                regular += per
+        rows.append({"name": s["name"], "testing": bool(s["testing"]), "per_order": per,
+                     "amount": last["amount"] if last else None, "covers": last["covers"] if last else None,
+                     "day": last["day"] if last else None})
+    return jsonify({"supplies": rows, "regular": round(regular, 2),
+                    "with_testing": round(regular + testing, 2),
+                    "missing": [r["name"] for r in rows if r["per_order"] is None and not r["testing"]]})
 
 
 @app.delete("/api/costs/<int:cid>")
