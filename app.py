@@ -108,6 +108,12 @@ def init_db():
             for name, wanted in links.items():
                 conn.execute(f"UPDATE {table} SET supply_ids=? WHERE name=?",
                              (json.dumps([ids[w] for w in wanted if w in ids]), name))
+    # Friends' order requests: a status (pending / confirmed / declined) and an email to reply to
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(orders)")]
+    if "status" not in cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'")
+    if "email" not in cols:
+        conn.execute("ALTER TABLE orders ADD COLUMN email TEXT DEFAULT ''")
     # The cookie signing key is made once and kept in the database, so logins survive restarts.
     if not conn.execute("SELECT 1 FROM settings WHERE key='secret_key'").fetchone():
         conn.execute("INSERT INTO settings VALUES('secret_key', ?)", (secrets.token_hex(32),))
@@ -373,8 +379,8 @@ def remove_menu_item(kind, item_id):
 def list_orders():
     sql = "SELECT * FROM orders"
     if request.args.get("show", "open") == "open":
-        sql += " WHERE delivered=0 OR paid=0"
-    sql += (" ORDER BY delivered, CASE WHEN deliver_by IS NULL OR deliver_by='' THEN 1 ELSE 0 END,"
+        sql += " WHERE status != 'declined' AND (delivered=0 OR paid=0)"
+    sql += (" ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'declined' THEN 2 ELSE 1 END, delivered, CASE WHEN deliver_by IS NULL OR deliver_by='' THEN 1 ELSE 0 END,"
             " deliver_by, id DESC")
     coster = Coster()
     out = []
@@ -393,7 +399,7 @@ def order_vals():
         return None
     return (customer, str(b.get("phone", "")).strip(), json.dumps(items), str(b.get("deliver_by") or ""),
             1 if b.get("paid") else 0, num(b.get("amount_paid")), 1 if b.get("delivered") else 0,
-            str(b.get("notes", "")).strip())
+            str(b.get("notes", "")).strip(), str(b.get("email", "")).strip())
 
 
 @app.post("/api/orders")
@@ -402,7 +408,7 @@ def add_order():
     if not vals:
         return err("Add a customer name and at least one item.")
     db().execute("INSERT INTO orders(customer, phone, items, deliver_by, paid, amount_paid, delivered, notes,"
-                 " created_at) VALUES(?,?,?,?,?,?,?,?,?)", vals + (datetime.now().isoformat(timespec="seconds"),))
+                 " email, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", vals + (datetime.now().isoformat(timespec="seconds"),))
     db().commit()
     return jsonify({"ok": True})
 
@@ -413,9 +419,48 @@ def edit_order(oid):
     if not vals:
         return err("Add a customer name and at least one item.")
     db().execute("UPDATE orders SET customer=?, phone=?, items=?, deliver_by=?, paid=?, amount_paid=?,"
-                 " delivered=?, notes=? WHERE id=?", vals + (oid,))
+                 " delivered=?, notes=?, email=? WHERE id=?", vals + (oid,))
     db().commit()
     return jsonify({"ok": True})
+
+
+@app.post("/api/orders/<int:oid>/status")
+def set_order_status(oid):
+    """Confirm or decline a friend's request (or put it back to pending)."""
+    st = str(body().get("status", ""))
+    if st not in ("pending", "confirmed", "declined"):
+        return err("Unknown status.")
+    db().execute("UPDATE orders SET status=? WHERE id=?", (st, oid))
+    db().commit()
+    return jsonify({"ok": True})
+
+
+# ---------- friends' order page settings ----------
+
+FRIEND_DEFAULTS = {"friends_open": "1", "friends_code": "", "friends_note": "", "friends_testing": "0"}
+
+
+def friend_settings():
+    return {k: (get_setting(k) if get_setting(k) is not None else v) for k, v in FRIEND_DEFAULTS.items()}
+
+
+@app.get("/api/friends")
+def get_friends():
+    s = friend_settings()
+    pending = db().execute("SELECT COUNT(*) FROM orders WHERE status='pending'").fetchone()[0]
+    return jsonify({"open": s["friends_open"] == "1", "code": s["friends_code"], "note": s["friends_note"],
+                    "testing": s["friends_testing"] == "1", "pending": pending})
+
+
+@app.put("/api/friends")
+def set_friends():
+    b = body()
+    vals = {"friends_open": "1" if b.get("open") else "0", "friends_code": str(b.get("code", "")).strip()[:40],
+            "friends_note": str(b.get("note", "")).strip()[:300], "friends_testing": "1" if b.get("testing") else "0"}
+    for k, v in vals.items():
+        db().execute("INSERT OR REPLACE INTO settings VALUES(?, ?)", (k, v))
+    db().commit()
+    return get_friends()
 
 
 @app.delete("/api/orders/<int:oid>")
@@ -542,7 +587,8 @@ def summary():
     by_style, by_sauce = {}, {}
     coster = Coster()
     est_paid_cost = 0.0
-    for r in db().execute("SELECT * FROM orders"):
+    # Only confirmed orders count (not friends' requests still pending, or declined ones)
+    for r in db().execute("SELECT * FROM orders WHERE status='confirmed'"):
         o = order_out(r)
         # An order counts in the period of its deliver-by day, else the day it was taken
         day = o["deliver_by"] or o["created_at"][:10]

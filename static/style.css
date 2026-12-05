@@ -56,3 +56,7 @@ button.wide{width:100%;margin-top:12px}
 .chip{display:inline-flex;align-items:center;margin:0;padding:6px 10px;border:1px solid #d9c6b8;border-radius:99px;background:#fff;color:var(--ink);font-size:.85rem}
 .chip input{transform:none;margin-right:6px}
 summary{cursor:pointer;padding:6px 0}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.b-pending{background:#fff1b8;color:#7a5600} .b-declined{background:#eee;color:#888}
+.order.pending{border:2px solid #e0b400}
+.order.declined{opacity:.6}
