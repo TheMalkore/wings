@@ -14,6 +14,13 @@ function niceDay(iso) {
   const d = new Date(iso + "T12:00:00");
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
+const isOpen = iso => M.open_days.includes((new Date(iso + "T12:00:00").getDay() + 6) % 7);
+function openDays() {
+  const out = [];
+  for (let i = 0; i <= 60 && out.length < 20; i++) if (isOpen(today(i))) out.push(today(i));
+  return out;
+}
+function dayLabel(iso) { return iso === today() ? "Today" : iso === today(1) ? "Tomorrow" : niceDay(iso); }
 const size = n => (M.styles.find(s => s.name === n) || { group_size: 5 }).group_size;
 
 function itemRow(it, i) {
@@ -46,8 +53,9 @@ async function start() {
       <div id="items">${itemRow(first, 0)}</div>
       <button type="button" class="ghost wide" id="add">+ Add another style or sauce</button>
       <label>When do you want them?</label>
-      <div class="seg" id="quickday"><button type="button" data-o="0">Today</button><button type="button" data-o="1">Tomorrow</button><button type="button" data-o="2">${niceDay(today(2))}</button></div>
-      <input id="day" type="date" min="${today()}" max="${today(60)}" required>
+      <div class="seg" id="quickday">${openDays().slice(0, 3).map(d => `<button type="button" data-d="${d}">${dayLabel(d)}</button>`).join("")}</div>
+      <select id="day" required><option value="">Pick a day…</option>${openDays().map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("")}</select>
+      <p class="small muted">Open ${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].filter((_, i) => M.open_days.includes(i)).join(", ")}.</p>
       <label>Anything else? <span class="muted">(optional)</span></label><textarea id="notes" maxlength="300"></textarea>
       ${M.needs_code ? `<label>Code word <span class="muted">(ask me for it)</span></label><input id="code" maxlength="40" autocomplete="off" required>` : ""}
       <div class="hp" aria-hidden="true"><label>Website</label><input id="website" tabindex="-1" autocomplete="off"></div>
@@ -84,9 +92,10 @@ async function start() {
   };
   $("#quickday").onclick = e => {
     const b = e.target.closest("button"); if (!b) return;
-    $("#day").value = today(Number(b.dataset.o));
-    $("#quickday").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    $("#day").value = b.dataset.d;
+    $("#day").onchange();
   };
+  $("#day").onchange = () => $("#quickday").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.d === $("#day").value));
   $("#f").onsubmit = async e => {
     e.preventDefault();
     $("#err").textContent = "";

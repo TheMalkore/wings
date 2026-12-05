@@ -21,6 +21,15 @@ function niceDay(iso) {
   const d = new Date(iso + "T12:00:00");
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
+// Days off: weekdays numbered 0 = Monday ... 6 = Sunday
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const weekdayOf = iso => (new Date(iso + "T12:00:00").getDay() + 6) % 7;
+const isOpen = iso => (MENU.schedule?.open_days ?? [0, 1, 2, 3, 4, 5, 6]).includes(weekdayOf(iso));
+function nextOpenDays(n) {
+  const out = [];
+  for (let i = 0; i < 60 && out.length < n; i++) if (isOpen(today(i))) out.push(i);
+  return out;
+}
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2200);
@@ -204,8 +213,9 @@ async function orderForm(id) {
     <div id="items">${o.items.map(itemRow).join("")}</div>
     <button type="button" class="ghost wide" id="add">+ Add another style or sauce</button>
     <label>Deliver by</label>
-    <div class="seg" id="quickday"><button type="button" data-o="0">Today</button><button type="button" data-o="1">Tomorrow</button><button type="button" data-o="2">${niceDay(today(2))}</button></div>
+    <div class="seg" id="quickday">${nextOpenDays(3).map(i => `<button type="button" data-o="${i}">${niceDay(today(i))}</button>`).join("")}</div>
     <input id="deliver_by" type="date" value="${esc(o.deliver_by)}">
+    <div class="small neg" id="dayoff" hidden>That's one of your days off.</div>
     <label class="check"><input id="paid" type="checkbox" ${o.paid ? "checked" : ""}>Payment received</label>
     <div id="amtwrap" ${o.paid ? "" : "hidden"}><label>Amount received</label><input id="amount_paid" type="number" inputmode="decimal" step="0.01" min="0" value="${o.paid ? o.amount_paid : ""}"></div>
     ${id ? `<label class="check"><input id="delivered" type="checkbox" ${o.delivered ? "checked" : ""}>Delivered</label>` : ""}
@@ -241,7 +251,9 @@ async function orderForm(id) {
     items.push({ style: s?.name || "", quantity: s?.group_size || 5, sauce: last.sauce || "" });
     redraw(items);
   };
-  $("#quickday").onclick = e => { const b = e.target.closest("button"); if (b) $("#deliver_by").value = today(Number(b.dataset.o)); };
+  const checkDay = () => { const v = $("#deliver_by").value; $("#dayoff").hidden = !v || isOpen(v); };
+  $("#quickday").onclick = e => { const b = e.target.closest("button"); if (b) { $("#deliver_by").value = today(Number(b.dataset.o)); checkDay(); } };
+  $("#deliver_by").onchange = checkDay; checkDay();
   $("#paid").onchange = () => {
     $("#amtwrap").hidden = !$("#paid").checked;
     if ($("#paid").checked) $("#amount_paid").focus();
@@ -301,6 +313,11 @@ async function menuPage() {
       <label class="check"><input id="nu-test" type="checkbox">Only for testing styles</label>
       <button class="wide" id="nu-add">Add supply</button></div>
     <p class="small muted" style="margin:4px">Removing hides it from new orders. Past orders keep their names.</p>
+    <h2>Days you're open</h2>
+    <div class="card">
+      <div class="chips" id="days">${DAY_NAMES.map((n, i) => `<label class="chip"><input type="checkbox" value="${i}" ${MENU.schedule.open_days.includes(i) ? "checked" : ""}>${n}</label>`).join("")}</div>
+      <button class="wide" id="days-save">Save days</button>
+      <p class="small muted">Friends can only pick these days. Your own order form warns you if you pick a day off.</p></div>
     <h2>Friends' order page</h2>
     <div class="card">
       <label class="check"><input id="fr-open" type="checkbox" ${fr.open ? "checked" : ""}>Taking orders from friends</label>
@@ -342,6 +359,12 @@ async function menuPage() {
   $("#nz-add").onclick = async () => {
     await api("sauces", "POST", { name: $("#nz-name").value, testing: $("#nz-test").checked });
     toast("Sauce added"); menuPage();
+  };
+  $("#days-save").onclick = async () => {
+    const open_days = [...app.querySelectorAll("#days input:checked")].map(x => Number(x.value));
+    if (!open_days.length && !confirm("No days checked means friends can't order at all. Save anyway?")) return;
+    MENU.schedule = await api("schedule", "PUT", { open_days });
+    toast("Days saved");
   };
   $("#fr-save").onclick = async () => {
     await api("friends", "PUT", { open: $("#fr-open").checked, testing: $("#fr-test").checked, code: $("#fr-code").value, note: $("#fr-note").value });
