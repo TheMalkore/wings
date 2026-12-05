@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS supplies (
 DEFAULT_STYLES = [("Bone in", 5, 0), ("Breaded", 10, 1), ("Unbreaded", 10, 1), ("50/50", 10, 1)]
 DEFAULT_SAUCES = ["Buffalo Mild", "Buffalo Med", "Buffalo OUCH!", "BBQ", "Garlic Parm"]
 # (name, only needed for testing styles)
-DEFAULT_SUPPLIES = [("Wings", 0), ("Frank's Red Hot", 0), ("BBQ sauce", 0), ("Butter (stick)", 0),
+DEFAULT_SUPPLIES = [("Wings", 0), ("Frank's Red Hot", 0), ("Mama's Ghost Pepper Sauce", 0),
+                    ("BBQ sauce", 0), ("Butter (stick)", 0),
                     ("Garlic clove", 0), ("Parm", 0), ("Breading", 1), ("Eggs", 1), ("Chicken breast", 1)]
 
 
