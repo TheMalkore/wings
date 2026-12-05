@@ -14,6 +14,11 @@ No separate database to set up.
    profit per order (each order costed from only its own style's and sauce's supplies), by week / month / year / all time. Customers pay what they want, so there are
    no fixed prices.
 
+4. **Friends' order page** (separate, can be public): friends pick style, sauce, how many and a day,
+   with their name and email. Each request shows on Orders as **New request**; tap Confirm or Decline,
+   and the site offers to open an email to them. Turn it on/off, add a code word, show testing items,
+   or set a note on the Menu page under "Friends' order page".
+
 The first visit asks you to create the password. Logins last 30 days per phone.
 
 ## Run it on Ubuntu
@@ -27,6 +32,26 @@ Settings (environment variables): `PORT` (8080), `HOST` (127.0.0.1), `WINGS_DB` 
 `COOKIE_SECURE=1` when served over HTTPS (e.g. Tailscale Serve).
 
 To keep it running after reboots, see `wings.service`.
+
+## Friends' order page (public)
+It is its own small app, `public.py`, on port 8081. It only has the order form: no login, no orders,
+no money, no customer list, so it is safe to open to the internet while the main site stays private.
+```bash
+.venv/bin/python public.py       # http://127.0.0.1:8081
+```
+To keep it running, see `wings-public.service`.
+
+To let friends reach it with Tailscale Funnel while the main site stays tailnet-only on Serve
+(Funnel only allows ports 443, 8443 and 10000):
+```bash
+sudo tailscale funnel --bg --https=8443 http://127.0.0.1:8081
+```
+Friends then use `https://<your-pc>.<tailnet>.ts.net:8443/`. Undo with
+`sudo tailscale funnel --https=8443 off`.
+
+Spam protection: hidden robot trap field, a signed form token (must be on the page at least
+4 seconds, reload after 6 hours), 3 orders and 15 tries per hour per visitor, 25 new requests a day
+in total, menu-only choices, and an optional code word.
 
 ## Backups
 All data is in `wings.db`. Copy that file to back it up (or to move to another PC).

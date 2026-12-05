@@ -1,0 +1,16 @@
+# Example systemd service. Copy to /etc/systemd/system/wings-public.service,
+# change YOURUSER and the folder path, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now wings-public
+[Unit]
+Description=Wings friends order page (public)
+After=network.target
+
+[Service]
+User=YOURUSER
+WorkingDirectory=/home/YOURUSER/wings-site
+Environment=PUBLIC_PORT=8081
+ExecStart=/home/YOURUSER/wings-site/.venv/bin/python public.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

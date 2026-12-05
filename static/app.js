@@ -91,18 +91,39 @@ let ORDERS = [];
 async function ordersPage() {
   setTitle("Orders", `<a class="btn" style="background:#fff;color:var(--red);padding:8px 12px" href="#new">+ New</a>`);
   ORDERS = await api("orders?show=" + orderFilter);
-  const todo = ORDERS.filter(o => !o.delivered);
+  const todo = ORDERS.filter(o => !o.delivered && o.status === "confirmed");
+  const pending = ORDERS.filter(o => o.status === "pending").length;
   const wingsDue = todo.reduce((n, o) => n + o.items.reduce((m, i) => m + i.quantity, 0), 0);
   app.innerHTML = `
     <div class="seg"><button data-f="open" class="${orderFilter === "open" ? "on" : ""}">To do</button>
       <button data-f="all" class="${orderFilter === "all" ? "on" : ""}">All orders</button></div>
+    ${orderFilter === "open" && pending ? `<p class="small" style="margin:0 4px 6px"><b>${pending} new ${pending === 1 ? "request" : "requests"} from friends.</b> Confirm or decline below.</p>` : ""}
     ${orderFilter === "open" ? `<p class="muted small" style="margin:0 4px 10px">${todo.length} to deliver, ${wingsDue} wings. Orders stay here until delivered and paid.</p>` : ""}
     ${ORDERS.length ? ORDERS.map(orderCard).join("") : `<div class="card center muted">No orders yet. Tap <b>+ New</b> to add one.</div>`}
     <button class="wide" onclick="location.hash='#new'">+ New order</button>`;
   app.querySelectorAll(".seg button").forEach(b => (b.onclick = () => { orderFilter = b.dataset.f; ordersPage(); }));
 }
+function mailto(o, kind) {
+  const lines = o.items.map(i => `${i.quantity} ${i.style}${i.sauce ? ", " + i.sauce : ""}`).join("\n");
+  const subj = kind === "yes" ? "Your wing order is confirmed" : kind === "no" ? "About your wing order" : "Your wing order";
+  const msg = kind === "yes" ? `Hi ${o.customer},\n\nYour order is confirmed for ${niceDay(o.deliver_by)}:\n${lines}\n\nThanks!`
+    : kind === "no" ? `Hi ${o.customer},\n\nSorry, I can't do this order for ${niceDay(o.deliver_by)}:\n${lines}\n\n`
+    : `Hi ${o.customer},\n\n`;
+  return `mailto:${encodeURIComponent(o.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(msg)}`;
+}
 function orderCard(o) {
   const late = !o.delivered && o.deliver_by && o.deliver_by < today();
+  if (o.status === "pending") return `<div class="card order pending">
+    <div class="order-top"><b>${esc(o.customer)}<span class="badge b-pending">New request</span></b>
+      <span class="small muted">For ${niceDay(o.deliver_by)}</span></div>
+    <ul>${o.items.map(i => `<li>${i.quantity} ${esc(i.style)}${i.sauce ? ", " + esc(i.sauce) : ""}</li>`).join("")}</ul>
+    ${o.notes ? `<div class="small muted">${esc(o.notes)}</div>` : ""}
+    <div class="small">${o.email ? `<a href="${esc(mailto(o))}">✉️ ${esc(o.email)}</a>` : ""}${o.phone ? ` <a href="tel:${esc(o.phone)}">📞 ${esc(o.phone)}</a>` : ""}</div>
+    <div class="actions">
+      <button onclick="setStatus(${o.id}, 'confirmed')">Confirm</button>
+      <button class="danger" onclick="setStatus(${o.id}, 'declined')">Decline</button>
+      <button class="plain" onclick="location.hash='#edit/${o.id}'">Edit</button>
+    </div></div>`;
   const pay = o.paid ? `<span class="badge b-paid">Paid ${money(o.amount_paid)}</span>`
     : `<span class="badge b-unpaid">Not paid</span>`;
   return `<div class="card order">
@@ -111,13 +132,23 @@ function orderCard(o) {
     <ul>${o.items.map(i => `<li>${i.quantity} ${esc(i.style)}${i.sauce ? ", " + esc(i.sauce) : ""}</li>`).join("")}</ul>
     ${o.notes ? `<div class="small muted">${esc(o.notes)}</div>` : ""}
     ${o.est_cost ? `<div class="small muted">Supplies ≈ ${money(o.est_cost)}${o.est_missing.length ? " (no cost yet for " + o.est_missing.map(esc).join(", ") + ")" : ""}</div>` : ""}
-    <div>${pay}${o.delivered ? '<span class="badge b-done">Delivered</span>' : ""}${o.phone ? ` <a class="small" href="tel:${esc(o.phone)}">📞 ${esc(o.phone)}</a>` : ""}</div>
-    <div class="actions">
+    <div>${o.status === "declined" ? '<span class="badge b-declined">Declined</span>' : pay}${o.delivered ? '<span class="badge b-done">Delivered</span>' : ""}${o.phone ? ` <a class="small" href="tel:${esc(o.phone)}">📞 ${esc(o.phone)}</a>` : ""}${o.email ? ` <a class="small" href="${esc(mailto(o))}">✉️ Email</a>` : ""}</div>
+    ${o.status === "declined" ? `<div class="actions"><button class="ghost" onclick="setStatus(${o.id}, 'pending')">Undo decline</button>
+      <button class="plain" onclick="location.hash='#edit/${o.id}'">Edit</button></div>` : `<div class="actions">
       ${o.paid ? "" : `<button class="ghost" onclick="quickPaid(${o.id})">Got paid</button>`}
       ${o.delivered ? "" : `<button class="ghost" onclick="quickDelivered(${o.id})">Delivered</button>`}
       <button class="plain" onclick="location.hash='#edit/${o.id}'">Edit</button>
-    </div></div>`;
+    </div>`}</div>`;
 }
+window.setStatus = async (id, status) => {
+  const o = ORDERS.find(x => x.id === id);
+  if (status === "declined" && !confirm(`Decline ${o.customer}'s request?`)) return;
+  await api(`orders/${id}/status`, "POST", { status });
+  await ordersPage();
+  if (o.email && status !== "pending" && confirm(status === "confirmed" ? `Confirmed. Email ${o.customer} to let them know?` : `Declined. Email ${o.customer} to let them know?`))
+    location.href = mailto(o, status === "confirmed" ? "yes" : "no");
+  else toast(status === "confirmed" ? "Confirmed" : status === "declined" ? "Declined" : "Back to new requests");
+};
 async function saveOrder(o) {
   await api("orders/" + o.id, "PUT", o);
 }
@@ -162,13 +193,14 @@ async function orderForm(id) {
     if (!o) { toast("Order not found"); return (location.hash = "#orders"); }
   } else {
     const s = MENU.styles[0];
-    o = { customer: "", phone: "", items: [{ style: s?.name || "", quantity: s?.group_size || 5, sauce: MENU.sauces[0]?.name || "" }],
+    o = { customer: "", phone: "", email: "", items: [{ style: s?.name || "", quantity: s?.group_size || 5, sauce: MENU.sauces[0]?.name || "" }],
       deliver_by: "", paid: false, amount_paid: 0, delivered: false, notes: "" };
   }
   setTitle(id ? "Edit order" : "New order", `<a style="color:#fff" href="#orders">Cancel</a>`);
   app.innerHTML = `<form id="of" class="card" autocomplete="off">
     <label>Who is it for?</label><input id="customer" value="${esc(o.customer)}" placeholder="Customer name" required>
     <label>Phone <span class="muted">(optional)</span></label><input id="phone" type="tel" value="${esc(o.phone)}">
+    <label>Email <span class="muted">(optional)</span></label><input id="email" type="email" value="${esc(o.email)}">
     <div id="items">${o.items.map(itemRow).join("")}</div>
     <button type="button" class="ghost wide" id="add">+ Add another style or sauce</button>
     <label>Deliver by</label>
@@ -224,7 +256,7 @@ async function orderForm(id) {
     if (!items.length) return toast("Add at least one item with a quantity.");
     const bad = items.find(i => { const s = styleByName(i.style); return s && i.quantity % s.group_size !== 0; });
     if (bad && !confirm(`${bad.quantity} ${bad.style} isn't a full set of ${styleByName(bad.style).group_size}. Save anyway?`)) return;
-    const body = { customer: $("#customer").value, phone: $("#phone").value, items, deliver_by: $("#deliver_by").value,
+    const body = { customer: $("#customer").value, phone: $("#phone").value, email: $("#email").value, items, deliver_by: $("#deliver_by").value,
       paid: $("#paid").checked, amount_paid: $("#paid").checked ? Number($("#amount_paid").value) || 0 : 0,
       delivered: id ? $("#delivered").checked : false, notes: $("#notes").value };
     if (id) await api("orders/" + id, "PUT", body); else await api("orders", "POST", body);
@@ -235,7 +267,8 @@ async function orderForm(id) {
 // ---------- page 2: menu (styles and sauces) ----------
 async function menuPage() {
   setTitle("Menu");
-  MENU = await api("menu");
+  const [menu, fr] = await Promise.all([api("menu"), api("friends")]);
+  MENU = menu;
   const uses = s => `<label>Uses these supplies</label><div class="chips">${MENU.supplies.map(x =>
       `<label class="chip"><input type="checkbox" class="m-sup" value="${x.id}" ${s.supply_ids.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("")}</div>`;
   const styleRow = s => `<div class="card" data-id="${s.id}" data-kind="styles">
@@ -268,6 +301,16 @@ async function menuPage() {
       <label class="check"><input id="nu-test" type="checkbox">Only for testing styles</label>
       <button class="wide" id="nu-add">Add supply</button></div>
     <p class="small muted" style="margin:4px">Removing hides it from new orders. Past orders keep their names.</p>
+    <h2>Friends' order page</h2>
+    <div class="card">
+      <label class="check"><input id="fr-open" type="checkbox" ${fr.open ? "checked" : ""}>Taking orders from friends</label>
+      <label class="check"><input id="fr-test" type="checkbox" ${fr.testing ? "checked" : ""}>Show styles and sauces still testing</label>
+      <label>Code word <span class="muted">(optional; friends must type it to order)</span></label>
+      <input id="fr-code" value="${esc(fr.code)}" placeholder="e.g. hotwings" autocomplete="off">
+      <label>Note at the top of their page <span class="muted">(optional)</span></label>
+      <textarea id="fr-note" placeholder="e.g. Orders by Thursday for Friday drop-off">${esc(fr.note)}</textarea>
+      <button class="wide" id="fr-save">Save</button>
+      <p class="small muted">Their requests show up on Orders as "New request" for you to confirm or decline. They never see your orders or money.</p></div>
     <h2>Account</h2>
     <div class="card"><b>Change password</b>
       <label>Current password</label><input id="pw-old" type="password" autocomplete="current-password">
@@ -299,6 +342,10 @@ async function menuPage() {
   $("#nz-add").onclick = async () => {
     await api("sauces", "POST", { name: $("#nz-name").value, testing: $("#nz-test").checked });
     toast("Sauce added"); menuPage();
+  };
+  $("#fr-save").onclick = async () => {
+    await api("friends", "PUT", { open: $("#fr-open").checked, testing: $("#fr-test").checked, code: $("#fr-code").value, note: $("#fr-note").value });
+    toast("Saved");
   };
   $("#pw-go").onclick = async () => {
     await api("password", "POST", { old: $("#pw-old").value, new: $("#pw-new").value });
