@@ -7,10 +7,12 @@ No separate database to set up.
 1. **Orders**: who it's for, style, quantity (steps of the style's group size), sauce, deliver-by day,
    payment received and amount, notes. Several style/sauce lines per order. "To do" shows orders
    not yet delivered or not yet paid. Quick buttons for "Got paid" and "Delivered".
-2. **Menu**: add, rename, remove wing styles and sauces, mark them "still testing", set group size
-   and price per group. Changes show up on the order form right away.
-3. **Money**: enter costs (wings, sauce, oil, containers…) and see received, costs, profit or loss,
-   wings sold, cost per wing, and what's still owed, by week / month / year / all time.
+2. **Menu**: add, rename, remove wing styles, sauces and supplies; mark them "still testing"; set
+   how many wings are in a set; pick which supplies each style and sauce uses. Changes show up on the order form right away.
+3. **Money**: enter costs (pick a supply, and roughly how many orders it will cover) and see received,
+   costs, profit or loss, average paid per set / wing / order, and an estimated supply cost and
+   profit per order (each order costed from only its own style's and sauce's supplies), by week / month / year / all time. Customers pay what they want, so there are
+   no fixed prices.
 
 The first visit asks you to create the password. Logins last 30 days per phone.
 

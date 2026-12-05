@@ -43,10 +43,24 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE TABLE IF NOT EXISTS costs (
   id INTEGER PRIMARY KEY, day TEXT NOT NULL, item TEXT NOT NULL,
   amount REAL NOT NULL, notes TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS supplies (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, testing INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
 """
 
 DEFAULT_STYLES = [("Bone in", 5, 0), ("Breaded", 10, 1), ("Unbreaded", 10, 1), ("50/50", 10, 1)]
 DEFAULT_SAUCES = ["Buffalo Mild", "Buffalo Med", "Buffalo OUCH!", "BBQ", "Garlic Parm"]
+# (name, only needed for testing styles)
+DEFAULT_SUPPLIES = [("Wings", 0), ("Frank's Red Hot", 0), ("Mama's Ghost Pepper Sauce", 0),
+                    ("BBQ sauce", 0), ("Butter (stick)", 0),
+                    ("Garlic clove", 0), ("Parm", 0), ("Breading", 1), ("Eggs", 1), ("Chicken breast", 1)]
+# Starting guesses for which supplies each style and sauce uses (editable on the Menu page)
+DEFAULT_STYLE_LINKS = {"Bone in": ["Wings"], "Breaded": ["Chicken breast", "Breading", "Eggs"],
+                       "Unbreaded": ["Chicken breast"], "50/50": ["Chicken breast", "Breading", "Eggs"]}
+DEFAULT_SAUCE_LINKS = {"Buffalo Mild": ["Frank's Red Hot", "Butter (stick)"],
+                       "Buffalo Med": ["Frank's Red Hot", "Butter (stick)"],
+                       "Buffalo OUCH!": ["Frank's Red Hot", "Mama's Ghost Pepper Sauce", "Butter (stick)"],
+                       "BBQ": ["BBQ sauce"], "Garlic Parm": ["Butter (stick)", "Garlic clove", "Parm"]}
 
 
 # ---------- database ----------
@@ -80,6 +94,20 @@ def init_db():
     if conn.execute("SELECT COUNT(*) FROM sauces").fetchone()[0] == 0:
         for i, n in enumerate(DEFAULT_SAUCES):
             conn.execute("INSERT INTO sauces(name, sort) VALUES(?,?)", (n, i))
+    if conn.execute("SELECT COUNT(*) FROM supplies").fetchone()[0] == 0:
+        for i, (n, t) in enumerate(DEFAULT_SUPPLIES):
+            conn.execute("INSERT INTO supplies(name, testing, sort) VALUES(?,?,?)", (n, t, i))
+    # Older databases: add "how many orders this purchase covers" to costs
+    if "covers" not in [r[1] for r in conn.execute("PRAGMA table_info(costs)")]:
+        conn.execute("ALTER TABLE costs ADD COLUMN covers REAL")
+    # Link each style and sauce to the supplies it uses (a JSON list of supply ids)
+    for table, links in (("styles", DEFAULT_STYLE_LINKS), ("sauces", DEFAULT_SAUCE_LINKS)):
+        if "supply_ids" not in [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN supply_ids TEXT NOT NULL DEFAULT '[]'")
+            ids = {r[1]: r[0] for r in conn.execute("SELECT id, name FROM supplies WHERE active=1")}
+            for name, wanted in links.items():
+                conn.execute(f"UPDATE {table} SET supply_ids=? WHERE name=?",
+                             (json.dumps([ids[w] for w in wanted if w in ids]), name))
     # The cookie signing key is made once and kept in the database, so logins survive restarts.
     if not conn.execute("SELECT 1 FROM settings WHERE key='secret_key'").fetchone():
         conn.execute("INSERT INTO settings VALUES('secret_key', ?)", (secrets.token_hex(32),))
@@ -137,20 +165,8 @@ def clean_items(items):
     return out
 
 
-def price_lookup():
-    return {r["name"]: (r["group_size"], r["price_per_group"])
-            for r in db().execute("SELECT name, group_size, price_per_group FROM styles")}
-
-
-def order_price(items, prices):
-    """Suggested price from the menu prices. None if any style has no price yet."""
-    total = 0.0
-    for it in items:
-        gs, p = prices.get(it["style"], (None, None))
-        if not gs or p is None:
-            return None
-        total += it["quantity"] / gs * p
-    return round(total, 2)
+def group_sizes():
+    return {r["name"]: r["group_size"] for r in db().execute("SELECT name, group_size FROM styles")}
 
 
 def login_session():
@@ -263,12 +279,25 @@ def change_password():
 
 # ---------- page 2: menu ----------
 
+def linked(r):
+    d = dict(r)
+    d["supply_ids"] = json.loads(d.get("supply_ids") or "[]")
+    return d
+
+
+def save_links(c, kind, item_id, b):
+    if kind in ("styles", "sauces") and isinstance(b.get("supply_ids"), list):
+        ids = [int(x) for x in b["supply_ids"] if str(x).isdigit()]
+        c.execute(f"UPDATE {kind} SET supply_ids=? WHERE id=?", (json.dumps(ids), item_id))
+
+
 @app.get("/api/menu")
 def get_menu():
     c = db()
     return jsonify({
-        "styles": [dict(r) for r in c.execute("SELECT * FROM styles WHERE active=1 ORDER BY sort, id")],
-        "sauces": [dict(r) for r in c.execute("SELECT * FROM sauces WHERE active=1 ORDER BY sort, id")]})
+        "styles": [linked(r) for r in c.execute("SELECT * FROM styles WHERE active=1 ORDER BY sort, id")],
+        "sauces": [linked(r) for r in c.execute("SELECT * FROM sauces WHERE active=1 ORDER BY sort, id")],
+        "supplies": [dict(r) for r in c.execute("SELECT * FROM supplies WHERE active=1 ORDER BY sort, id")]})
 
 
 def style_vals(b):
@@ -276,7 +305,7 @@ def style_vals(b):
     return (max(1, int(num(b.get("group_size"), 5))), None if price in (None, "") else num(price))
 
 
-@app.post("/api/<any('styles','sauces'):kind>")
+@app.post("/api/<any('styles','sauces','supplies'):kind>")
 def add_menu_item(kind):
     b = body()
     name = str(b.get("name", "")).strip()
@@ -289,12 +318,13 @@ def add_menu_item(kind):
         c.execute("INSERT INTO styles(name, group_size, price_per_group, testing, sort) VALUES(?,?,?,?,?)",
                   (name, *style_vals(b), testing, sort))
     else:
-        c.execute("INSERT INTO sauces(name, testing, sort) VALUES(?,?,?)", (name, testing, sort))
+        c.execute(f"INSERT INTO {kind}(name, testing, sort) VALUES(?,?,?)", (name, testing, sort))
+    save_links(c, kind, c.execute("SELECT last_insert_rowid()").fetchone()[0], b)
     c.commit()
     return get_menu()
 
 
-@app.put("/api/<any('styles','sauces'):kind>/<int:item_id>")
+@app.put("/api/<any('styles','sauces','supplies'):kind>/<int:item_id>")
 def edit_menu_item(kind, item_id):
     b = body()
     name = str(b.get("name", "")).strip()
@@ -309,9 +339,13 @@ def edit_menu_item(kind, item_id):
         c.execute("UPDATE styles SET name=?, group_size=?, price_per_group=?, testing=? WHERE id=?",
                   (name, *style_vals(b), testing, item_id))
     else:
-        c.execute("UPDATE sauces SET name=?, testing=? WHERE id=?", (name, testing, item_id))
+        c.execute(f"UPDATE {kind} SET name=?, testing=? WHERE id=?", (name, testing, item_id))
+    save_links(c, kind, item_id, b)
+    if kind == "supplies" and old["name"] != name:
+        # keep past purchases linked to the renamed supply
+        c.execute("UPDATE costs SET item=? WHERE item=?", (name, old["name"]))
     # A rename also updates orders not yet delivered
-    if old["name"] != name:
+    elif old["name"] != name:
         key = "style" if kind == "styles" else "sauce"
         for o in c.execute("SELECT id, items FROM orders WHERE delivered=0").fetchall():
             items = json.loads(o["items"])
@@ -325,7 +359,7 @@ def edit_menu_item(kind, item_id):
     return get_menu()
 
 
-@app.delete("/api/<any('styles','sauces'):kind>/<int:item_id>")
+@app.delete("/api/<any('styles','sauces','supplies'):kind>/<int:item_id>")
 def remove_menu_item(kind, item_id):
     # Hidden rather than deleted, so past orders keep their names
     db().execute(f"UPDATE {kind} SET active=0 WHERE id=?", (item_id,))
@@ -342,11 +376,11 @@ def list_orders():
         sql += " WHERE delivered=0 OR paid=0"
     sql += (" ORDER BY delivered, CASE WHEN deliver_by IS NULL OR deliver_by='' THEN 1 ELSE 0 END,"
             " deliver_by, id DESC")
-    prices = price_lookup()
+    coster = Coster()
     out = []
     for r in db().execute(sql):
         o = order_out(r)
-        o["suggested_price"] = order_price(o["items"], prices)
+        o["est_cost"], o["est_missing"] = coster.order(o["items"])
         out.append(o)
     return jsonify(out)
 
@@ -404,11 +438,89 @@ def add_cost():
     item = str(b.get("item", "")).strip()
     if not item:
         return err("What did you buy?")
-    db().execute("INSERT INTO costs(day, item, amount, notes) VALUES(?,?,?,?)",
+    covers = num(b.get("covers"), 0) or None
+    db().execute("INSERT INTO costs(day, item, amount, notes, covers) VALUES(?,?,?,?,?)",
                  (str(b.get("day") or date.today().isoformat()), item, num(b.get("amount")),
-                  str(b.get("notes", "")).strip()))
+                  str(b.get("notes", "")).strip(), covers))
     db().commit()
     return jsonify({"ok": True})
+
+
+@app.put("/api/costs/<int:cid>")
+def set_cost_covers(cid):
+    covers = num(body().get("covers"), 0) or None
+    db().execute("UPDATE costs SET covers=? WHERE id=?", (covers, cid))
+    db().commit()
+    return jsonify({"ok": True})
+
+
+def supply_costs():
+    """Per-order cost of each supply, from its newest purchase that has an 'orders it covers' number."""
+    c = db()
+    out = {}
+    for sp in c.execute("SELECT * FROM supplies").fetchall():
+        last = c.execute("SELECT day, amount, covers FROM costs WHERE item=? AND covers > 0"
+                         " ORDER BY day DESC, id DESC LIMIT 1", (sp["name"],)).fetchone()
+        out[sp["id"]] = {"id": sp["id"], "name": sp["name"], "testing": bool(sp["testing"]),
+                         "active": bool(sp["active"]),
+                         "per_order": round(last["amount"] / last["covers"], 2) if last else None,
+                         "amount": last["amount"] if last else None,
+                         "covers": last["covers"] if last else None}
+    return out
+
+
+class Coster:
+    """Works out the estimated supply cost of an order line from its style's and sauce's supplies."""
+
+    def __init__(self):
+        c = db()
+        self.costs = supply_costs()
+        self.links = {}
+        for table, key in (("styles", "style"), ("sauces", "sauce")):
+            for r in c.execute(f"SELECT name, supply_ids FROM {table} ORDER BY active"):  # active wins on name clash
+                self.links[(key, r["name"])] = json.loads(r["supply_ids"] or "[]")
+
+    def part(self, key, name):
+        total, missing = 0.0, []
+        for sid in self.links.get((key, name), []):
+            sp = self.costs.get(sid)
+            if not sp or not sp["active"]:
+                continue
+            if sp["per_order"] is None:
+                missing.append(sp["name"])
+            else:
+                total += sp["per_order"]
+        return total, missing
+
+    def line(self, style, sauce):
+        a, m1 = self.part("style", style)
+        b, m2 = self.part("sauce", sauce) if sauce else (0.0, [])
+        return round(a + b, 2), m1 + m2
+
+    def order(self, items):
+        total, missing = 0.0, []
+        for it in items:
+            t, m = self.line(it["style"], it["sauce"])
+            total += t
+            missing += [x for x in m if x not in missing]
+        return round(total, 2), missing
+
+
+@app.get("/api/estimate")
+def estimate():
+    c = db()
+    coster = Coster()
+    styles = [dict(r) for r in c.execute("SELECT id, name, testing FROM styles WHERE active=1 ORDER BY sort, id")]
+    sauces = [dict(r) for r in c.execute("SELECT id, name FROM sauces WHERE active=1 ORDER BY sort, id")]
+    combos = []
+    for st in styles:
+        rows = []
+        for sa in sauces:
+            cost, missing = coster.line(st["name"], sa["name"])
+            rows.append({"sauce": sa["name"], "cost": cost, "missing": missing})
+        combos.append({"style": st["name"], "testing": bool(st["testing"]), "sauces": rows})
+    supplies = [v for v in coster.costs.values() if v["active"]]
+    return jsonify({"supplies": supplies, "combos": combos})
 
 
 @app.delete("/api/costs/<int:cid>")
@@ -422,10 +534,14 @@ def delete_cost(cid):
 def summary():
     start = request.args.get("from", "")
     end = request.args.get("to", "9999-12-31")
-    prices = price_lookup()
-    received = owed = 0.0
-    owed_unpriced = wings = n_orders = 0
+    groups = group_sizes()
+    received = 0.0
+    wings = n_orders = 0
+    paid_orders = paid_wings = unpaid = 0
+    paid_sets = 0.0
     by_style, by_sauce = {}, {}
+    coster = Coster()
+    est_paid_cost = 0.0
     for r in db().execute("SELECT * FROM orders"):
         o = order_out(r)
         # An order counts in the period of its deliver-by day, else the day it was taken
@@ -433,14 +549,16 @@ def summary():
         if not (start <= day <= end):
             continue
         n_orders += 1
+        qty = sum(it["quantity"] for it in o["items"])
         if o["paid"]:
             received += o["amount_paid"]
+            paid_orders += 1
+            paid_wings += qty
+            # a "set" is one group of that style (5 bone in, 10 boneless)
+            paid_sets += sum(it["quantity"] / (groups.get(it["style"]) or 5) for it in o["items"])
+            est_paid_cost += coster.order(o["items"])[0]
         else:
-            p = order_price(o["items"], prices)
-            if p is None:
-                owed_unpriced += 1
-            else:
-                owed += p
+            unpaid += 1
         for it in o["items"]:
             wings += it["quantity"]
             by_style[it["style"]] = by_style.get(it["style"], 0) + it["quantity"]
@@ -448,11 +566,18 @@ def summary():
                 by_sauce[it["sauce"]] = by_sauce.get(it["sauce"], 0) + it["quantity"]
     spent = db().execute("SELECT COALESCE(SUM(amount),0) FROM costs WHERE day >= ? AND day <= ?",
                          (start, end)).fetchone()[0]
+
+    def avg(total, n):
+        return round(total / n, 2) if n else None
+
     return jsonify({
         "orders": n_orders, "wings": wings, "received": round(received, 2),
-        "costs": round(spent, 2), "profit": round(received - spent, 2),
-        "owed": round(owed, 2), "owed_unpriced": owed_unpriced,
-        "cost_per_wing": round(spent / wings, 2) if wings else None,
+        "costs": round(spent, 2), "profit": round(received - spent, 2), "unpaid": unpaid,
+        "cost_per_wing": avg(spent, wings),
+        "avg_per_order": avg(received, paid_orders), "avg_per_wing": avg(received, paid_wings),
+        "avg_per_set": avg(received, paid_sets),
+        "est_cost_per_order": avg(est_paid_cost, paid_orders),
+        "est_profit_per_order": avg(received - est_paid_cost, paid_orders),
         "by_style": by_style, "by_sauce": by_sauce})
 
 
