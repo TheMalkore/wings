@@ -110,6 +110,7 @@ function orderCard(o) {
       <span class="small ${late ? "neg" : "muted"}">${o.delivered ? "Delivered" : (late ? "Late: " : "By ") + niceDay(o.deliver_by)}</span></div>
     <ul>${o.items.map(i => `<li>${i.quantity} ${esc(i.style)}${i.sauce ? ", " + esc(i.sauce) : ""}</li>`).join("")}</ul>
     ${o.notes ? `<div class="small muted">${esc(o.notes)}</div>` : ""}
+    ${o.est_cost ? `<div class="small muted">Supplies ≈ ${money(o.est_cost)}${o.est_missing.length ? " (no cost yet for " + o.est_missing.map(esc).join(", ") + ")" : ""}</div>` : ""}
     <div>${pay}${o.delivered ? '<span class="badge b-done">Delivered</span>' : ""}${o.phone ? ` <a class="small" href="tel:${esc(o.phone)}">📞 ${esc(o.phone)}</a>` : ""}</div>
     <div class="actions">
       ${o.paid ? "" : `<button class="ghost" onclick="quickPaid(${o.id})">Got paid</button>`}
@@ -235,16 +236,20 @@ async function orderForm(id) {
 async function menuPage() {
   setTitle("Menu");
   MENU = await api("menu");
+  const uses = s => `<label>Uses these supplies</label><div class="chips">${MENU.supplies.map(x =>
+      `<label class="chip"><input type="checkbox" class="m-sup" value="${x.id}" ${s.supply_ids.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("")}</div>`;
   const styleRow = s => `<div class="card" data-id="${s.id}" data-kind="styles">
       <label>Style name</label><input class="m-name" value="${esc(s.name)}">
       <label>Sold in sets of</label><input class="m-group" type="number" inputmode="numeric" min="1" value="${s.group_size}">
       <label class="check"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>Still testing</label>
-      <div class="row"><button class="m-save">Save</button><button class="danger m-del">Remove</button></div></div>`;
+      ${uses(s)}
+      <div class="row" style="margin-top:10px"><button class="m-save">Save</button><button class="danger m-del">Remove</button></div></div>`;
   const simpleRow = (kind, testLabel) => s => `<div class="card menu-row" data-id="${s.id}" data-kind="${kind}">
       <input class="m-name" value="${esc(s.name)}">
       <button class="m-save" style="padding:10px 12px">Save</button>
       <label class="check" style="margin:4px 0"><input class="m-test" type="checkbox" ${s.testing ? "checked" : ""}>${testLabel}</label>
-      <button class="danger m-del" style="padding:8px 12px">Remove</button></div>`;
+      <button class="danger m-del" style="padding:8px 12px">Remove</button>
+      ${s.supply_ids ? `<div style="grid-column:span 2">${uses(s)}</div>` : ""}</div>`;
   app.innerHTML = `
     <h2>Wing styles</h2>${MENU.styles.map(styleRow).join("")}
     <div class="card"><b>Add a style</b>
@@ -274,6 +279,7 @@ async function menuPage() {
     const kind = card.dataset.kind, id = card.dataset.id;
     $(".m-save", card).onclick = async () => {
       const body = { name: $(".m-name", card).value, testing: $(".m-test", card).checked };
+      if (kind !== "supplies") body.supply_ids = [...card.querySelectorAll(".m-sup:checked")].map(x => Number(x.value));
       if (kind === "styles") { body.group_size = $(".m-group", card).value; }
       await api(`${kind}/${id}`, "PUT", body); toast("Saved"); menuPage();
     };
@@ -316,7 +322,7 @@ async function moneyPage() {
   const q = s ? "?from=" + isoOf(s) : "";
   const [sum, costs, est, menu] = await Promise.all([api("summary" + q), api("costs"), api("estimate"), api("menu")]);
   MENU = menu;
-  const estProfit = sum.avg_per_order != null ? sum.avg_per_order - est.regular : null;
+  const estProfit = sum.est_profit_per_order;
   const shown = costs.filter(c => !s || c.day >= isoOf(s));
   const list = obj => Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="list-row"><span>${esc(k)}</span><b>${v}</b></div>`).join("") || `<div class="muted small">None yet</div>`;
   app.innerHTML = `
@@ -337,16 +343,20 @@ async function moneyPage() {
     <h2>Cost per order estimate</h2>
     <div class="card">
       <div class="tiles" style="margin-bottom:8px">
-        <div class="tile"><div class="muted small">Supplies per order</div><div class="v">${money(est.regular)}</div>
-          <div class="small muted">With testing supplies ${money(est.with_testing)}</div></div>
+        <div class="tile"><div class="muted small">Supplies per paid order</div><div class="v">${sum.est_cost_per_order != null ? money(sum.est_cost_per_order) : "–"}</div>
+          <div class="small muted">From each order's style and sauce</div></div>
         <div class="tile"><div class="muted small">Est. profit per order</div><div class="v ${estProfit == null ? "" : estProfit >= 0 ? "pos" : "neg"}">${estProfit != null ? money(estProfit) : "–"}</div>
-          <div class="small muted">Avg paid minus supplies</div></div>
+          <div class="small muted">Paid minus supplies</div></div>
       </div>
+      <b class="small">Cost by style and sauce</b>
+      ${est.combos.map(c => `<details style="margin:6px 0"><summary><b>${esc(c.style)}</b>${c.testing ? '<span class="badge b-test">testing</span>' : ""}</summary>
+        ${c.sauces.map(r => `<div class="list-row"><span>${esc(r.sauce)}${r.missing.length ? `<br><span class="small muted">no cost yet: ${r.missing.map(esc).join(", ")}</span>` : ""}</span><b>${money(r.cost)}</b></div>`).join("")}
+      </details>`).join("")}
+      <b class="small" style="display:block;margin-top:10px">Each supply, per order</b>
       ${est.supplies.map(x => `<div class="list-row"><span>${esc(x.name)}${x.testing ? '<span class="badge b-test">testing</span>' : ""}
           ${x.per_order != null ? `<br><span class="small muted">${money(x.amount)} covers ~${x.covers} orders</span>` : ""}</span>
         <b>${x.per_order != null ? money(x.per_order) : '<span class="small muted">no estimate yet</span>'}</b></div>`).join("")}
-      <div class="small muted" style="margin-top:8px">Uses the newest purchase of each supply that has an "orders it covers" number.
-        ${est.missing.length ? "Still missing: " + est.missing.map(esc).join(", ") + "." : ""}</div>
+      <div class="small muted" style="margin-top:8px">Uses the newest purchase of each supply that has an "orders it covers" number. Pick which supplies each style and sauce uses on the Menu page.</div>
     </div>
     <h2>Add a cost</h2>
     <form class="card" id="cf">

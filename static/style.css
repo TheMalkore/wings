@@ -52,3 +52,7 @@ button.wide{width:100%;margin-top:12px}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#2a1a14;color:#fff;padding:10px 18px;border-radius:99px;z-index:9;font-size:.95rem;max-width:90%}
 .login{max-width:360px;margin:40px auto}
 .err{color:#a0001a;margin-top:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;margin:0;padding:6px 10px;border:1px solid #d9c6b8;border-radius:99px;background:#fff;color:var(--ink);font-size:.85rem}
+.chip input{transform:none;margin-right:6px}
+summary{cursor:pointer;padding:6px 0}
