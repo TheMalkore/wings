@@ -18,7 +18,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from itsdangerous import BadSignature, SignatureExpired, TimestampSigner
 
 # Shares the database and helpers with the main site (importing it does not start it)
-from app import STATIC, app as admin_app, db, friend_settings
+from app import STATIC, app as admin_app, db, friend_settings, is_open_day, schedule
 
 public_app = Flask(__name__, static_folder=None)
 public_app.config["MAX_CONTENT_LENGTH"] = 16 * 1024  # requests are tiny; refuse anything big
@@ -101,7 +101,9 @@ def static_file(name):
 def menu():
     with admin_app.app_context():
         s, styles, sauces = public_menu()
-    return jsonify({"open": s["friends_open"] == "1" and bool(styles), "note": s["friends_note"],
+        sched = schedule()
+    return jsonify({"open": s["friends_open"] == "1" and bool(styles) and bool(sched["open_days"]),
+                    "note": s["friends_note"], **sched,
                     "needs_code": bool(s["friends_code"]), "styles": styles, "sauces": sauces,
                     "token": signer.sign(str(int(time.time()))).decode()})
 
@@ -179,6 +181,8 @@ def make_request():
             return err("Please pick a day.")
         if d < date.today() or d > date.today() + timedelta(days=MAX_DAYS_AHEAD):
             return err("Please pick a day from today up to two months out.")
+        if not is_open_day(day):
+            return err("Sorry, I'm off that day. Please pick another day.")
 
         c = db()
         # 4. A cap on new requests per day from everyone, in case a robot gets through anyway

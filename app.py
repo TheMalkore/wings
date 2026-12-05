@@ -301,6 +301,7 @@ def save_links(c, kind, item_id, b):
 def get_menu():
     c = db()
     return jsonify({
+        "schedule": schedule(),
         "styles": [linked(r) for r in c.execute("SELECT * FROM styles WHERE active=1 ORDER BY sort, id")],
         "sauces": [linked(r) for r in c.execute("SELECT * FROM sauces WHERE active=1 ORDER BY sort, id")],
         "supplies": [dict(r) for r in c.execute("SELECT * FROM supplies WHERE active=1 ORDER BY sort, id")]})
@@ -433,6 +434,41 @@ def set_order_status(oid):
     db().execute("UPDATE orders SET status=? WHERE id=?", (st, oid))
     db().commit()
     return jsonify({"ok": True})
+
+
+# ---------- days off ----------
+# Weekdays are numbered like Python: 0 = Monday ... 6 = Sunday.
+
+def schedule():
+    try:
+        days = [int(d) for d in json.loads(get_setting("open_days") or "[0,1,2,3,4,5,6]") if 0 <= int(d) <= 6]
+    except (ValueError, TypeError):
+        days = list(range(7))
+    return {"open_days": sorted(set(days))}
+
+
+def is_open_day(iso):
+    try:
+        d = date.fromisoformat(iso)
+    except ValueError:
+        return False
+    return d.weekday() in schedule()["open_days"]
+
+
+@app.get("/api/schedule")
+def get_schedule():
+    return jsonify(schedule())
+
+
+@app.put("/api/schedule")
+def set_schedule():
+    b = body()
+    c = db()
+    if isinstance(b.get("open_days"), list):
+        days = sorted({int(d) for d in b["open_days"] if str(d).isdigit() and 0 <= int(d) <= 6})
+        c.execute("INSERT OR REPLACE INTO settings VALUES('open_days', ?)", (json.dumps(days),))
+    c.commit()
+    return get_schedule()
 
 
 # ---------- friends' order page settings ----------

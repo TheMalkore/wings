@@ -18,6 +18,8 @@ No separate database to set up.
    with their name and email. Each request shows on Orders as **New request**; tap Confirm or Decline,
    and the site offers to open an email to them. Turn it on/off, add a code word, show testing items,
    or set a note on the Menu page under "Friends' order page".
+5. **Days you're open** (Menu page): tick the weekdays you deliver. Friends can only pick those
+   days (next 20 open days); your own order form warns if you pick a day off.
 
 The first visit asks you to create the password. Logins last 30 days per phone.
 
