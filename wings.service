@@ -1,0 +1,17 @@
+# Example systemd service. Copy to /etc/systemd/system/wings.service,
+# change YOURUSER and the folder path, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now wings
+[Unit]
+Description=Wings order site
+After=network.target
+
+[Service]
+User=YOURUSER
+WorkingDirectory=/home/YOURUSER/wings-site
+Environment=COOKIE_SECURE=1
+Environment=PORT=8080
+ExecStart=/home/YOURUSER/wings-site/.venv/bin/python app.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
