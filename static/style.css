@@ -60,3 +60,4 @@ summary{cursor:pointer;padding:6px 0}
 .b-pending{background:#fff1b8;color:#7a5600} .b-declined{background:#eee;color:#888}
 .order.pending{border:2px solid #e0b400}
 .order.declined{opacity:.6}
+.reheat h2{margin:4px 0 8px} .reheat ol{margin:6px 0;padding-left:20px} .reheat li{margin:6px 0}

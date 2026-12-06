@@ -16,10 +16,21 @@ function niceDay(iso) {
 }
 const isOpen = iso => M.open_days.includes((new Date(iso + "T12:00:00").getDay() + 6) % 7);
 function openDays() {
+  // No same-day orders: start from the server's "earliest" day (tomorrow), not today
   const out = [];
-  for (let i = 0; i <= 60 && out.length < 20; i++) if (isOpen(today(i))) out.push(today(i));
+  for (let i = 0; i <= 61 && out.length < 20; i++) {
+    const d = today(i);
+    if (d >= (M.earliest || today(1)) && isOpen(d)) out.push(d);
+  }
   return out;
 }
+const REHEAT = `<div class="card reheat"><h2>🔥 Reheating tips</h2>
+  <p>We recommend not eating them after 3 days.</p>
+  <ol>
+    <li><b>Best: air fryer.</b> 360°F for 5 minutes, or until the inside hits 165°F. Go to 175°F for crispier wings.</li>
+    <li><b>Second best: oven.</b> Preheat to 360°F and warm for 5 minutes.</li>
+    <li><b>Third: microwave.</b> 3 minutes for okay wings.</li>
+  </ol></div>`;
 function dayLabel(iso) { return iso === today() ? "Today" : iso === today(1) ? "Tomorrow" : niceDay(iso); }
 const size = n => (M.styles.find(s => s.name === n) || { group_size: 5 }).group_size;
 
@@ -55,14 +66,15 @@ async function start() {
       <label>When do you want them?</label>
       <div class="seg" id="quickday">${openDays().slice(0, 3).map(d => `<button type="button" data-d="${d}">${dayLabel(d)}</button>`).join("")}</div>
       <select id="day" required><option value="">Pick a day…</option>${openDays().map(d => `<option value="${d}">${dayLabel(d)}</option>`).join("")}</select>
-      <p class="small muted">Open ${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].filter((_, i) => M.open_days.includes(i)).join(", ")}.</p>
+      <p class="small muted">No same-day orders. Open ${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].filter((_, i) => M.open_days.includes(i)).join(", ")}.</p>
       <label>Anything else? <span class="muted">(optional)</span></label><textarea id="notes" maxlength="300"></textarea>
       ${M.needs_code ? `<label>Code word <span class="muted">(ask me for it)</span></label><input id="code" maxlength="40" autocomplete="off" required>` : ""}
       <div class="hp" aria-hidden="true"><label>Website</label><input id="website" tabindex="-1" autocomplete="off"></div>
       <button class="wide" id="send">Send my order</button>
       <div class="err" id="err"></div>
       <p class="small muted">This is a request. I'll email you to confirm. Pay what you think it's worth.</p>
-    </form>`;
+    </form>
+    ${REHEAT}`;
 
   const itemsEl = $("#items");
   const read = () => [...itemsEl.querySelectorAll(".item")].map(el => ({
@@ -112,7 +124,7 @@ async function start() {
       app.innerHTML = `<div class="card"><h2>Got it, thanks ${esc(body.name)}! 🍗</h2>
         <ul>${total}</ul><p>For ${niceDay(body.deliver_by)}.</p>
         <p class="muted">I'll email <b>${esc(body.email)}</b> to confirm.</p>
-        <button class="ghost wide" id="again">Order something else</button></div>`;
+        <button class="ghost wide" id="again">Order something else</button></div>${REHEAT}`;
       $("#again").onclick = () => start();
     } catch {
       $("#err").textContent = "Couldn't send. Check your connection and try again.";

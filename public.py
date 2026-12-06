@@ -33,6 +33,7 @@ MAX_PENDING_PER_DAY = 25      # new requests per day from everyone together
 MAX_LINES = 6
 MAX_QTY_PER_LINE = 100
 MAX_DAYS_AHEAD = 60
+MIN_DAYS_AHEAD = 1            # no same-day orders: the earliest day friends can pick is tomorrow
 EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[A-Za-z]{2,}$")
 
 recent = {}  # ip -> [times an order was sent]
@@ -104,6 +105,7 @@ def menu():
         sched = schedule()
     return jsonify({"open": s["friends_open"] == "1" and bool(styles) and bool(sched["open_days"]),
                     "note": s["friends_note"], **sched,
+                    "earliest": (date.today() + timedelta(days=MIN_DAYS_AHEAD)).isoformat(),
                     "needs_code": bool(s["friends_code"]), "styles": styles, "sauces": sauces,
                     "token": signer.sign(str(int(time.time()))).decode()})
 
@@ -179,8 +181,10 @@ def make_request():
             d = date.fromisoformat(day)
         except ValueError:
             return err("Please pick a day.")
-        if d < date.today() or d > date.today() + timedelta(days=MAX_DAYS_AHEAD):
-            return err("Please pick a day from today up to two months out.")
+        if d < date.today() + timedelta(days=MIN_DAYS_AHEAD):
+            return err("Sorry, no same-day orders. Please pick tomorrow or later.")
+        if d > date.today() + timedelta(days=MAX_DAYS_AHEAD):
+            return err("Please pick a day up to two months out.")
         if not is_open_day(day):
             return err("Sorry, I'm off that day. Please pick another day.")
 
